@@ -5,6 +5,9 @@ import { normalizeError, type ShellError } from './errors'
 const ACL_REJECT =
   'app_info not allowed. Permissions associated with this command: allow-app-info'
 const NOT_FOUND_REJECT = 'x not allowed. Command not found'
+// fixture：Task 9 实测窗口形态 ACL 拒绝载荷（spec §2.2 v0.6 回填，与 src-tauri/src/acl_tests.rs 逐字同源）
+const ACL_WINDOW_REJECT =
+  'demo_ping not allowed on window "other", webview "other", URL: local\n\nallowed on: [windows: "main", URL: local]\n\nreferenced by: capability: default, permission: allow-demo-ping'
 
 // 四案例共用断言（简报 Step 1）：traceId 均 8 位小写 hex、retryable === false
 function expectTraceShape(e: ShellError): void {
@@ -28,6 +31,12 @@ describe('normalizeError', () => {
 
   it('ACL 拒绝载荷 → SHELL_UNAUTHORIZED', () => {
     const out = normalizeError(ACL_REJECT)
+    expect(out.code).toBe('SHELL_UNAUTHORIZED')
+    expectTraceShape(out)
+  })
+
+  it('窗口未授权 ACL 拒绝载荷 → SHELL_UNAUTHORIZED（T9 实测回填）', () => {
+    const out = normalizeError(ACL_WINDOW_REJECT)
     expect(out.code).toBe('SHELL_UNAUTHORIZED')
     expectTraceShape(out)
   })

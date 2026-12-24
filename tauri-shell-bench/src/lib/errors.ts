@@ -16,6 +16,8 @@ export const MESSAGE_MAX = 400
 
 // Spike-2 实测后缀特征（spec §2.2 归一化码表）
 const ACL_MARKER = 'Permissions associated with this command'
+// Task 9 实测回填（spec §2.2 v0.6）：窗口/webview/来源不匹配的 ACL 拒绝形状特征段
+const ACL_WINDOW_MARKER = 'not allowed on window'
 const NOT_FOUND_MARKER = 'Command not found'
 
 /** 是否为可解析的四字段 DTO（键齐且键型相符）。 */
@@ -47,7 +49,7 @@ export function normalizeError(e: unknown): ShellError {
   }
   const text = String(e)
   const message = text.length > MESSAGE_MAX ? text.slice(0, MESSAGE_MAX) : text
-  const code = text.includes(ACL_MARKER)
+  const code = text.includes(ACL_MARKER) || text.includes(ACL_WINDOW_MARKER)
     ? 'SHELL_UNAUTHORIZED'
     : text.includes(NOT_FOUND_MARKER)
       ? 'SHELL_COMMAND_NOT_FOUND'
