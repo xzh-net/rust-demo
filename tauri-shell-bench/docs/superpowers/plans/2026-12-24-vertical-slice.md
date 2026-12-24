@@ -180,7 +180,9 @@ pub enum BackendCode { Internal, InvalidArgs, BizDemoPingFailed } // as_str(): S
 pub struct ShellError { /* code, message, retryable, cause: Option<String> — 仅内部 */ }
 impl ShellError { pub fn new(code: BackendCode, message: impl Into<String>, retryable: bool) -> Self
                   pub fn invalid_args(msg: impl Into<String>) -> Self
-                  pub fn code(&self) -> &'static str }
+                  pub fn code(&self) -> &'static str
+                  pub fn message(&self) -> &str          // 评审修复：Task 4 wrapper 日志消费
+                  pub fn cause(&self) -> Option<&str> }  // 评审修复：同上（cause 只进日志不出端）
 impl From<E: std::error::Error> for ShellError             // → Internal + scrub
 pub struct FrontendError { code: String, message: String, trace_id: String, retryable: bool } // Serialize, camelCase → traceId
 impl FrontendError { pub fn from_shell(e: ShellError, trace_id: String) -> Self }
