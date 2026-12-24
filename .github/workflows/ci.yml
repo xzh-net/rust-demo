@@ -15,6 +15,10 @@ jobs:
         working-directory: tauri-shell-bench
     steps:
       - uses: actions/checkout@v4
+      # Node 钉版（Task 2 评审 Minor4 裁定）：对齐 package.json engines（>=22 <23）
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -22,3 +26,18 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      # 漂移门（spec §5）：bindings_match_generated_output 单测红 = 生成物漂移（默认只读、不写工作区）
+      - run: cargo test --locked -p tauri-shell-bench
+      # worktree 干净（spec §5 CI 附加断言）：测试不得写工作区
+      - name: worktree clean after tests
+        run: if (git status --porcelain) { git status; exit 1 }
+      # 许可证白名单（T14/T15）：deny.toml 的 allow 之外一律红
+      # - `check licenses`：cargo-deny 0.22 起检查名是位置参数（`--licenses` 旧旗标已废，实测报错）；
+      # - action 无 workdir 输入（action.yml 实证），且 config 按 cwd（= 仓库根）查找——
+      #   故 manifest-path + --config 显式指到项目目录；
+      # - 顺序按 action 的 argv 拼接：全局参数（arguments）在子命令（command）之前。
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses
+          arguments: --workspace --config tauri-shell-bench/deny.toml
+          manifest-path: tauri-shell-bench/Cargo.toml

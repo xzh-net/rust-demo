@@ -10,6 +10,9 @@ mod commands;
 mod acl_tests;
 
 #[cfg(test)]
+mod boundary_probe;
+
+#[cfg(test)]
 mod probes;
 
 /// 三件套之③：唯一命令收集点（Task 6，B8 —— tauri-specta rc.30 文档 Setup 章标准形状）。

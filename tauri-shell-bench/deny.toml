@@ -1,0 +1,49 @@
+# 许可证准入白名单（设计文档 T14：准入以本文件为准；T15：GPL/AGPL 全场景禁、MPL 等文件级
+# copyleft 不入 Rust 运行时侧）。cargo-deny 0.22 语义：**不在 allow 的许可证一律拒绝**
+# （`copyleft`/`default` 等旧键已移除、写入即报错）——白名单外追加须逐个核实许可证并记提交信息。
+[licenses]
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause",
+         "BSD-3-Clause", "ISC", "Zlib", "Unicode-DFS-2016", "Unicode-3.0",
+         "CC0-1.0", "0BSD", "Unlicense"]
+
+# ── 首跑裁决（2026-12-24，T10 Step 2；逐个核实，per-crate 例外 ≠ 类别放宽）────────────
+# 首跑被拒 5 个 crate，全部 MPL-2.0。`allow` 白名单**未动**（不许整体放宽，T14），
+# 逐 crate 核实实情后按下表登记例外；核实证据（cargo tree / manifest 实读）逐条记录，
+# 同步记入提交信息与任务报告。
+#
+# ① cssparser 0.38.0  ② cssparser-macros 0.7.1  ③ dtoa-short 0.3.5  ④ selectors 0.41.0
+#    实情 = **构建期/宿主工具链**：Windows 分发面运行时闭包不含四者
+#    （`cargo tree -e normal,no-proc-macro -i cssparser` → nothing to print）；
+#    仅经 proc-macro codegen 链（tauri-macros → tauri-codegen → tauri-utils）与 build 依赖链
+#    （tauri-build → tauri-utils、tauri[build-dependencies]）进入，不进分发物——
+#    对应 T15「构建期/开发工具链依赖允许 MPL」（不修改源码、不随应用分发）。
+#    ⚠️ T12 扩平台复审点：wry 在 macOS/Linux 经 dom_query 把 cssparser/selectors 带进
+#    **运行时**（`cargo tree --target all -e normal,no-proc-macro -i cssparser` 实证）——
+#    届时触发 T15 运行时禁令，须重新裁决，不得沿用本例外。
+#
+# ⑤ option-ext 0.2.0
+#    实情 = **Windows 运行时确有**：tauri 2.13.1 → dirs 7.0.0 → dirs-sys 0.5.0 → option-ext
+#    （dirs-sys 的 `[dependencies.option-ext]` 无 optional/target 门，manifest 实读核实）。
+#    与 T15「MPL 不入 Rust 运行时」**字面冲突**：该 crate 是冻结框架 tauri 2.13.1 的传递依赖，
+#    不 fork 框架即不可移除。按简报「个别 crate 逐个核实、按实情追加、不许整体放宽」以例外
+#    登记并在提交信息/任务报告全记录；**T15 Rust 侧措辞与上游框架树的对齐留 T(n+1) 裁决**
+#    （本文件只登记实情，不改写任何决议）。
+[[licenses.exceptions]]
+crate = "cssparser"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "cssparser-macros"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "dtoa-short"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "selectors"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "option-ext"
+allow = ["MPL-2.0"]
