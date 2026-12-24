@@ -27,9 +27,9 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// 业务占位命令（N1 例外，spec §3）：统一入口 `invoke("demo", "demo_ping", ...)`。
-///
-/// 闭包内顺序（spec 五问五答）：`normalize_echo` → fail 故障注入开关 → 构造 `PingResult`。
+/// 业务命令：统一入口 `invoke("demo", "demo_ping", ...)`，echo 归一化后按 fail 开关返回 `PingResult`。
+// 过程性说明（不进生成物）：demo 占位属 N1 例外（spec §3）；闭包内顺序按 spec 五问五答 =
+// `normalize_echo` → fail 故障注入开关 → 构造 `PingResult`。
 #[tauri::command]
 pub fn demo_ping(echo: Option<String>, fail: Option<bool>) -> Result<PingResult, FrontendError> {
     invoke("demo", "demo_ping", || {

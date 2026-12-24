@@ -5,8 +5,7 @@ use shellbench_contract::{AppInfo, FrontendError, Platform};
 use crate::invoke::invoke;
 
 /// 应用信息（spec §3）。
-// 设计注（Task 7 评审 Minor4：rationale 不进生成物文档——本段降为普通注释，`///` 只留功能性文档）：
-// 简报写的 `app: tauri::AppHandle` 在 tauri 2 默认展开为 `AppHandle<Wry>`，
+// 实现注：简报写的 `app: tauri::AppHandle` 在 tauri 2 默认展开为 `AppHandle<Wry>`，
 // 与简报指定的 `tauri::test::mock_builder()` 测试配方（产出 `AppHandle<MockRuntime>`）
 // 不相容；此处最小泛化为 `AppHandle<R>`，Wry 用法下与冻结签名逐字等价。
 #[tauri::command]

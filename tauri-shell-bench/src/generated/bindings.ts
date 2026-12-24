@@ -8,11 +8,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	/** 应用信息（spec §3）。 */
 	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("app_info", undefined, options),
-	/**
-	 * 业务占位命令（N1 例外，spec §3）：统一入口 `invoke("demo", "demo_ping", ...)`。
-	 * 
-	 * 闭包内顺序（spec 五问五答）：`normalize_echo` → fail 故障注入开关 → 构造 `PingResult`。
-	 */
+	/** 业务命令：统一入口 `invoke("demo", "demo_ping", ...)`，echo 归一化后按 fail 开关返回 `PingResult`。 */
 	demoPing: (echo: string | null, fail: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<PingResult>("demo_ping", { echo, fail }, options),
 };
 

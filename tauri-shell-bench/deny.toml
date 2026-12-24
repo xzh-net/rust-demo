@@ -26,24 +26,31 @@ allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause",
 #    （dirs-sys 的 `[dependencies.option-ext]` 无 optional/target 门，manifest 实读核实）。
 #    与 T15「MPL 不入 Rust 运行时」**字面冲突**：该 crate 是冻结框架 tauri 2.13.1 的传递依赖，
 #    不 fork 框架即不可移除。按简报「个别 crate 逐个核实、按实情追加、不许整体放宽」以例外
-#    登记并在提交信息/任务报告全记录；**T15 Rust 侧措辞与上游框架树的对齐留 T(n+1) 裁决**
-#    （本文件只登记实情，不改写任何决议）。
+#    登记并在提交信息/任务报告全记录；**T15 Rust 侧措辞与上游框架树的对齐已由 T16 裁决**
+#    （`docs/设计文档.md` T16「框架闭包 MPL 豁免」四条件：① 未修改其源码 ② 源可得
+#    ③ 逐 crate 四要素登记于本文件（crate+版本、许可证、闭包路径、不可移除理由）
+#    ④ T12 扩平台时对新增闭包复审）——本条按四条件登记，白名单本体不变。
+#
+# 版本钉死：cargo-deny 0.22 的例外表只认 `crate`/`allow` 两键（`version = "=X"` 独立键
+# → `unexpected-keys` 报错；旧 `name`+`version` 表式已弃用）——版本以包规格串
+# `crate = "<name>@<version>"` 钉死（@ 后为精确版本，语义 = `:=X`）。锁文件升级导致
+# 版本漂移时例外不再匹配、本门即红，须重新核实后再改钉。
 [[licenses.exceptions]]
-crate = "cssparser"
+crate = "cssparser@0.38.0"
 allow = ["MPL-2.0"]
 
 [[licenses.exceptions]]
-crate = "cssparser-macros"
+crate = "cssparser-macros@0.7.1"
 allow = ["MPL-2.0"]
 
 [[licenses.exceptions]]
-crate = "dtoa-short"
+crate = "dtoa-short@0.3.5"
 allow = ["MPL-2.0"]
 
 [[licenses.exceptions]]
-crate = "selectors"
+crate = "selectors@0.41.0"
 allow = ["MPL-2.0"]
 
 [[licenses.exceptions]]
-crate = "option-ext"
+crate = "option-ext@0.2.0"
 allow = ["MPL-2.0"]
