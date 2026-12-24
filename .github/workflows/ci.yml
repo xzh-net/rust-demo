@@ -31,11 +31,18 @@ jobs:
       # worktree 干净（spec §5 CI 附加断言）：测试不得写工作区
       - name: worktree clean after tests
         run: if (git status --porcelain) { git status; exit 1 }
-      # 许可证白名单（T14/T15）：deny.toml 的 allow 之外一律红
-      # - `check licenses`：cargo-deny 0.22 起检查名是位置参数（`--licenses` 旧旗标已废，实测报错）；
-      # - action 无 workdir 输入（action.yml 实证），且 config 按 cwd（= 仓库根）查找——
-      #   故 manifest-path + --config 显式指到项目目录；
-      # - 顺序按 action 的 argv 拼接：全局参数（arguments）在子命令（command）之前。
+  # 许可证门（T14/T15）：deny.toml 的 allow 之外一律红。
+  # 独立 Linux job 的实测依据：cargo-deny-action 是 Docker 容器动作，windows-latest 的
+  # 失败注解为 "Container action is only supported on Linux"（run 51541433989 实证）——
+  # 故拆 job 保留工具与调用形态，而非改工具或跳过门禁。
+  # - `check licenses`：cargo-deny 0.22 起检查名是位置参数（`--licenses` 旧旗标报 unexpected argument）；
+  # - action 无 workdir 输入（action.yml 实证），deny config 按 cwd（= 仓库根）查找——
+  #   故 manifest-path + --config 显式指到项目目录；
+  # - argv 拼接顺序（action entrypoint `cargo-deny $*`）：全局参数（arguments）在子命令（command）之前。
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses
