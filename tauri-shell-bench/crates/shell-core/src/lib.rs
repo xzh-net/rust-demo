@@ -10,3 +10,9 @@
 //! 双守护的具体规则待 `docs/设计文档.md` 定义。
 //!
 //! 状态：结构占位，待 `docs/设计文档.md` 批准后实现。
+
+mod app_info;
+mod invoke;
+
+pub use app_info::app_info;
+pub use invoke::invoke;

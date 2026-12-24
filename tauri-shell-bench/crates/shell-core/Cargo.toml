@@ -4,4 +4,16 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 
-# 依赖在实现阶段按设计文档引入（tauri / 系统集成类 crate 等）
+# 依赖版本与 src-tauri/Cargo.toml 逐字一致（版本裁决，勿改）
+# os_info：T15 许可边界内（MIT）
+[dependencies]
+tauri = { version = "2.13.1", features = ["test"] }
+os_info = "3"
+shellbench-contract = { path = "../contract" }
+
+[dev-dependencies]
+serde_json = "1.0.157"
+
+# 构建期：Windows manifest 嵌入（build.rs），根因同 src-tauri/build.rs 的 Spike-1 注释
+[build-dependencies]
+tauri-winres = "0.3.7"
