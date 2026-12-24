@@ -8,12 +8,12 @@
 
 **Tech Stack:** Rust 1.100.1 / Tauri 2.13.1 / tauri-specta =2.0.0-rc.30 / React 19 + Vite + TypeScript / vitest / GitHub Actions（Windows-only）
 
-**Spec:** `docs/superpowers/specs/2026-12-23-vertical-slice-design.md`（**v0.5 已重新冻结**）+ `docs/设计文档.md`（**v0.7 冻结**，含 T14）——本计划所有取值从两份 spec 引用，执行者须同读。
+**Spec:** `docs/superpowers/specs/2026-12-23-vertical-slice-design.md`（**v0.5 已重新冻结**）+ `docs/设计文档.md`（**v0.8 冻结**，含 T14/T15）——本计划所有取值从两份 spec 引用，执行者须同读。
 
 ## Global Constraints
 
 - 工具链：Rust `1.100.1`（rust-toolchain.toml 已锁，含 rustfmt/clippy）；Node `>=22 <23`；npm `10.9.2`（package.json 已锁）；Windows-only（T12）。
-- 依赖版本：`tauri = "2.13.1"`（caret）、`tauri-build = "2"`、`tauri-specta = "=2.0.0-rc.30"` features `["typescript"]`、`specta = "=2.0.0-rc.29"`、`specta-typescript = "=0.0.16"`；新增依赖仅限宽松许可（白名单以 `deny.toml` 为准：MIT/Apache-2.0/BSD/ISC/Zlib/Unicode 等），**GPL/AGPL/MPL 一律禁止**（设计文档 A2）。
+- 依赖版本：`tauri = "2.13.1"`（caret）、`tauri-build = "2"`、`tauri-specta = "=2.0.0-rc.30"` features `["typescript"]`、`specta = "=2.0.0-rc.29"`、`specta-typescript = "=0.0.16"`；许可证边界按**设计文档 T15**：GPL/AGPL 任何场景禁止，MPL 等文件级 copyleft 仅禁入**运行时依赖**（Rust `[dependencies]` / 前端 `dependencies`），**构建期 `devDependencies` 允许**（vite@^8 的 lightningcss 即此列）；Rust 侧白名单以 `deny.toml` 为准（Task 10 落地）。
 - 命名：逻辑名 `域:动作` → Rust `域_动作` → TS `commands.<camelCase>`；lib 名 = 包名下划线化（`shellbench_shell_core` / `shellbench_contract`）；错误前缀 `shellbench:`。
 - 后端错误码封闭表（仅三个）：`SHELL_INTERNAL`、`SHELL_INVALID_ARGS`、`BIZ_DEMO_PING_FAILED`；前端归一化码：`SHELL_UNAUTHORIZED`、`SHELL_COMMAND_NOT_FOUND`、`SHELL_UNKNOWN`。
 - 出端 DTO 恒四字段 `{code, message, traceId, retryable}`；`cause` 永不序列化；payload 一律 `#[serde(rename_all = "camelCase")]`。
