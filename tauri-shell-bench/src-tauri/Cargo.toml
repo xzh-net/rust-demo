@@ -15,6 +15,6 @@ shellbench-contract = { path = "../crates/contract" }
 shellbench-shell-core = { path = "../crates/shell-core" }
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 # 版本策略（spec §8.1 / S5 裁定）：tauri caret 声明 + Cargo.lock 精确锁定（CI --locked）；specta 系 = 精确 pin（T11）
