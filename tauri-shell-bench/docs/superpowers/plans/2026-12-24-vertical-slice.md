@@ -443,8 +443,8 @@ export function describeAppInfo(info: AppInfo): string   // #7b 字段可读
 
 - `authorized_window_invokes_successfully`（断言①）：webview label `main` invoke `demo_ping(echo:"hi")` → `Ok`，`pong=="hi"`。
 - `unauthorized_window_is_rejected`（断言②）：同 app 再建 label `other` 的 `WebviewWindow` → invoke → `Err`。
-- `rejection_is_acl_not_notfound`（断言③）：上一步错误串**含** `Permissions associated with this command` 且**不含** `Command not found`。
-- `rejection_payload_matches_frontend_fixture`（断言④，Rust 侧对齐）：把断言③的原始字符串喂给 spec §2.2 的匹配规则（等价实现一个小 fn 或直接断言两特征串），确认归一化判为 `SHELL_UNAUTHORIZED`——与 `errors.test.ts` fixture 同源。
+- `rejection_is_acl_not_notfound`（断言③）：上一步错误串**含 `not allowed on window`**（窗口未覆盖形态——capability 存在时的生产主形态，Task 9 实测）**且含 `allow-demo-ping`**（引用到具体权限）**且不含 `Command not found`**。
+- `rejection_payload_matches_frontend_fixture`（断言④，Rust 侧对齐）：把断言③的原始串喂给 spec §2.2 匹配规则（`not allowed on window` 特征段），归一化必须判为 `SHELL_UNAUTHORIZED`；同时保留对 Spike-2 全局形态串（`Permissions associated with this command` → `SHELL_UNAUTHORIZED`）的映射断言——两形态都与 `errors.test.ts` 同源。
 - `tests_are_repeatable`（断言⑤）：以上测试无共享全局状态（顺序无关），以 `cargo test -- --test-threads=1` 与默认线程各跑一次均绿为证据。
 
 外加 **#1b**（三层错误测试之运行时层）：
