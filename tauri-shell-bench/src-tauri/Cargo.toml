@@ -1,0 +1,18 @@
+[package]
+name = "tauri-shell-bench"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tauri = { version = "2.13.1", features = ["test"] }
+tauri-specta = { version = "=2.0.0-rc.30", features = ["typescript"] }
+specta = { version = "=2.0.0-rc.29", features = ["derive"] }
+specta-typescript = "=0.0.16"
+
+[build-dependencies]
+tauri-build = "2"
+
+# 版本策略（spec §8.1 / S5 裁定）：tauri caret 声明 + Cargo.lock 精确锁定（CI --locked）；specta 系 = 精确 pin（T11）

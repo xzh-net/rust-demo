@@ -1,0 +1,5 @@
+# 工具链锁定（spec §8.1）：精确版本 + 必备组件，任何机器/CI 行为一致。
+# 升级 = 改此文件并重跑全链验证（记入设计文档修订记录）。
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

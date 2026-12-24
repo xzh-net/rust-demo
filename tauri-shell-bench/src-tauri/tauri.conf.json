@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ShellBench",
+  "version": "0.1.0",
+  "identifier": "com.shellbench.app",
+  "build": {},
+  "app": {
+    "windows": []
+  },
+  "bundle": {
+    "active": false
+  }
+}

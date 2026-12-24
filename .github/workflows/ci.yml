@@ -1,0 +1,21 @@
+name: ci
+on:
+  push:
+    paths: ['tauri-shell-bench/**', '.github/workflows/ci.yml']
+  pull_request:
+    paths: ['tauri-shell-bench/**', '.github/workflows/ci.yml']
+jobs:
+  windows:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [windows-latest]   # T12 结构预留：扩平台 = 加矩阵项
+    defaults:
+      run:
+        working-directory: tauri-shell-bench
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked

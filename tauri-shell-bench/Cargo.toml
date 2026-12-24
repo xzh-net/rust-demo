@@ -1,0 +1,10 @@
+# cargo workspace 根。
+# 壳边界双守护的第一道：crates/* 与 src-tauri 同属一个 workspace，
+# 跨层依赖方向由 crate 依赖关系声明强制（规则细节见 docs/设计文档.md）。
+[workspace]
+resolver = "2"
+members = ["crates/*", "src-tauri"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
