@@ -3,9 +3,23 @@
   "productName": "ShellBench",
   "version": "0.1.0",
   "identifier": "com.shellbench.app",
-  "build": {},
+  "build": {
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm run dev",
+    "frontendDist": "../dist"
+  },
   "app": {
-    "windows": []
+    "windows": [
+      {
+        "label": "main",
+        "title": "ShellBench",
+        "width": 1280,
+        "height": 800
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:* http://localhost:*"
+    }
   },
   "bundle": {
     "active": false
