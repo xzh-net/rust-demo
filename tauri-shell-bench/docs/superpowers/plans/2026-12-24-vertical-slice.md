@@ -9,6 +9,7 @@
 **Tech Stack:** Rust 1.100.1 / Tauri 2.13.1 / tauri-specta =2.0.0-rc.30 / React 19 + Vite + TypeScript / vitest / GitHub Actions（Windows-only）
 
 **Spec:** `docs/superpowers/specs/2026-12-23-vertical-slice-design.md`（**v0.5 已重新冻结**）+ `docs/设计文档.md`（**v0.8 冻结**，含 T14/T15）——本计划所有取值从两份 spec 引用，执行者须同读。
+版本引用为制定时快照——当前版本以各文档头行为准（T16 同步规则）。
 
 ## Global Constraints
 
@@ -390,7 +391,7 @@ Run: `git status --porcelain` → 除本次新增的 `.gitattributes`/测试文�
 - Modify: `src/main.tsx`（替换 scaffold）
 
 **Interfaces:**
-- Consumes: `commands.appInfo()` / `commands.demoPing({echo?, fail?})`（Task 7 生成物）。
+- Consumes: `commands.appInfo()` / `commands.demoPing({echo?, fail?})`（Task 7 生成物）（实测生成物为位置参数 `demoPing(echo, fail)`——Task 8 裁定，以 `src/generated/bindings.ts` 为准）。
 - Produces:
 
 ```ts

@@ -7,9 +7,10 @@
 //! - 安全基线（capability 白名单、导航钉死、外链白名单）
 //!
 //! 边界：禁止依赖业务接线层（src-tauri）与前端源码（src/）——
-//! 双守护的具体规则待 `docs/设计文档.md` 定义。
+//! 双守护规则见 `docs/设计文档.md` T3（第一道 crate 依赖白名单 / 第二道探针测试），
+//! T10 竖井验收落地边界探针（`src-tauri/src/boundary_probe.rs`：crate 方向 / 命令宏分布 / 统一入口）。
 //!
-//! 状态：结构占位，待 `docs/设计文档.md` 批准后实现。
+//! 状态：已实现（统一入口 `invoke` + 壳命令 `app_info`，见各模块）。
 
 mod app_info;
 mod invoke;
