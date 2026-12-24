@@ -2994,6 +2994,8 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "shellbench-contract",
+ "shellbench-shell-core",
  "specta",
  "specta-typescript",
  "tauri",

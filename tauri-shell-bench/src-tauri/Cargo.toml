@@ -11,6 +11,8 @@ tauri = { version = "2.13.1", features = ["test"] }
 tauri-specta = { version = "=2.0.0-rc.30", features = ["typescript"] }
 specta = { version = "=2.0.0-rc.29", features = ["derive"] }
 specta-typescript = "=0.0.16"
+shellbench-contract = { path = "../crates/contract" }
+shellbench-shell-core = { path = "../crates/shell-core" }
 
 [build-dependencies]
 tauri-build = "2"
