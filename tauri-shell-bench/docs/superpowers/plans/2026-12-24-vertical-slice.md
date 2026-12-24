@@ -228,6 +228,7 @@ Run: `cargo test -p shellbench-contract` → PASS（全部上述用例）。
 **Files:**
 - Create: `crates/shell-core/src/invoke.rs`、`crates/shell-core/src/app_info.rs`
 - Modify: `crates/shell-core/src/lib.rs`、`crates/shell-core/Cargo.toml`（deps：`tauri`、`os_info = "3"`、`shellbench-contract`）
+- Create: `crates/shell-core/build.rs`（评审期发现：tauri 依赖使测试二进制静态导入 comctl32 v6，无 manifest 即 0xC0000139——同 Spike-1 根因，用 tauri-winres 嵌入 manifest；build-dep `tauri-winres`，MIT）
 
 **Interfaces:**
 - Consumes: Task 3 全部导出。
@@ -243,7 +244,11 @@ pub fn invoke<T>(scope: &str, action: &str,
 
 // app_info.rs
 #[tauri::command]
-pub fn app_info(app: tauri::AppHandle) -> Result<AppInfo, FrontendError>   // 经 invoke("app","app_info", ...)
+pub fn app_info<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<AppInfo, FrontendError>   // 经 invoke("app","app_info", ...)
+// 注（评审裁决）：泛型 R 是对冻结面 `AppHandle`（=AppHandle<Wry>）与简报 mock 测试配方
+// （MockRuntime handle）冲突的修正——Wry 用法逐字等价，Task 6 collect_commands 不受影响。
+// packaged 实现 = `tauri::utils::platform::bundle_type().is_some()`
+// （计划原写 `app.env().packaged` 在 tauri 2.13.1 不存在，属计划笔误，语义仍为"真实打包态不特判"）
 ```
 
 - [ ] **Step 1: 写失败测试**
