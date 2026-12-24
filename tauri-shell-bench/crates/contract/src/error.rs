@@ -41,7 +41,6 @@ pub struct ShellError {
     message: String,
     retryable: bool,
     /// 原始错误文本，仅内部排障保留，永不序列化、不进 `FrontendError`。
-    #[allow(dead_code)]
     cause: Option<String>,
 }
 
@@ -61,6 +60,16 @@ impl ShellError {
 
     pub fn code(&self) -> &'static str {
         self.code.as_str()
+    }
+
+    /// 错误文案（评审修复：Task 4 wrapper 日志消费）。
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// 原始错误文本（评审修复：Task 4 wrapper 日志消费），仅内部留证。
+    pub fn cause(&self) -> Option<&str> {
+        self.cause.as_deref()
     }
 }
 
@@ -170,6 +179,31 @@ mod tests {
             "raw home path must not leak: {}",
             e.message
         );
+    }
+
+    #[test]
+    fn message_and_cause_accessors() {
+        let plain = ShellError::new(BackendCode::Internal, "出错内容", false);
+        assert_eq!(plain.message(), "出错内容");
+        assert_eq!(plain.cause(), None);
+
+        // 带 cause 的构造路径：测试模块同 crate，可直接构造结构体。
+        let marker = "SECRET_CAUSE_MARKER";
+        let with_cause = ShellError {
+            code: BackendCode::Internal,
+            message: "用户可见文案".into(),
+            retryable: false,
+            cause: Some(marker.into()),
+        };
+        assert_eq!(with_cause.message(), "用户可见文案");
+        assert_eq!(with_cause.cause(), Some(marker));
+
+        // cause 永不出端：四字段 DTO 序列化后不含 cause 值。
+        let v = serde_json::to_value(FrontendError::from_shell(with_cause, "abcd1234".into()))
+            .unwrap();
+        let obj = v.as_object().unwrap();
+        assert!(obj.values().all(|f| !f.to_string().contains(marker)));
+        assert!(!v.to_string().contains(marker), "cause must never reach the DTO: {v}");
     }
 
     #[test]
