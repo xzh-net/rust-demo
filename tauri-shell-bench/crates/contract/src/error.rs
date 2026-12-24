@@ -160,8 +160,7 @@ mod tests {
     fn from_std_error_maps_to_internal_and_scrubs() {
         fn run() -> Result<(), ShellError> {
             let profile = std::env::var("USERPROFILE").expect("USERPROFILE must be set");
-            let err =
-                std::io::Error::other(format!("failed to spawn under {profile}\\tool.exe"));
+            let err = std::io::Error::other(format!("failed to spawn under {profile}\\tool.exe"));
             Err::<(), _>(err)?;
             Ok(())
         }
@@ -199,11 +198,14 @@ mod tests {
         assert_eq!(with_cause.cause(), Some(marker));
 
         // cause 永不出端：四字段 DTO 序列化后不含 cause 值。
-        let v = serde_json::to_value(FrontendError::from_shell(with_cause, "abcd1234".into()))
-            .unwrap();
+        let v =
+            serde_json::to_value(FrontendError::from_shell(with_cause, "abcd1234".into())).unwrap();
         let obj = v.as_object().unwrap();
         assert!(obj.values().all(|f| !f.to_string().contains(marker)));
-        assert!(!v.to_string().contains(marker), "cause must never reach the DTO: {v}");
+        assert!(
+            !v.to_string().contains(marker),
+            "cause must never reach the DTO: {v}"
+        );
     }
 
     #[test]
