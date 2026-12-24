@@ -6,13 +6,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
-	/**
-	 * 应用信息（spec §3）。
-	 * 
-	 * 签名注：简报写的 `app: tauri::AppHandle` 在 tauri 2 默认展开为 `AppHandle<Wry>`，
-	 * 与简报指定的 `tauri::test::mock_builder()` 测试配方（产出 `AppHandle<MockRuntime>`）
-	 * 不相容；此处最小泛化为 `AppHandle<R>`，Wry 用法下与冻结签名逐字等价。
-	 */
+	/** 应用信息（spec §3）。 */
 	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("app_info", undefined, options),
 	/**
 	 * 业务占位命令（N1 例外，spec §3）：统一入口 `invoke("demo", "demo_ping", ...)`。
