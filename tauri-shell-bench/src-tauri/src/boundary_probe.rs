@@ -11,9 +11,10 @@
 //!    前端 `src/`（排除 `src/generated/**`）出现即红。业务命令只在 `src-tauri/**`——
 //!    shell-core 侧命令名必须落在壳命令注册表内（归属表 spec §2.4）。
 //! ③ **统一入口（B10，兑现 spec §2.4「统一入口可被探针检查」）**：含 `#[tauri::command]` 的
-//!    函数体必须含 `invoke(`（调 wrapper）——src-tauri 侧须为 `shellbench_shell_core::invoke`
-//!    （全限定或 `use` 后调用），shell-core 侧须为 `crate::invoke::invoke`；
-//!    **绕过 wrapper 直接返回即红**（命令函数体只有一行调 wrapper，接口五问五答裁定）。
+//!    函数体必须路由到 wrapper 的**全限定精确串**（A2，spec §2）——src-tauri 侧
+//!    `shellbench_shell_core::invoke(`、shell-core 侧 `crate::invoke::invoke(`；
+//!    `use` 兜底/子串匹配一律不认，**绕过 wrapper 直接返回即红**（命令函数体只有一行调
+//!    wrapper，接口五问五答裁定）。
 //!
 //! 断言全部只读工作区（worktree clean 门禁：测试不得写工作区）；不引入 toml 依赖，
 //! `Cargo.toml` 按文本解析（与 probes.rs `permission_refs` 同口径）。
@@ -71,21 +72,19 @@ fn rel_display(path: &Path) -> String {
         .replace('\\', "/")
 }
 
-/// 解析 `Cargo.toml` 三个依赖段的**依赖名**（`name = ...` / `name.workspace = true` 取键名）。
-/// 只认精确段名 `[dependencies]` / `[dev-dependencies]` / `[build-dependencies]`；
-/// 子表（如 `[dependencies.serde]`）不落在本仓库形态内，按段外忽略（文本解析口径，不引 toml 依赖）。
+/// 解析 `Cargo.toml` 依赖段的**依赖名**（`name = ...` / `name.workspace = true` 取键名）。
+/// A3（spec §2）：**段名以 `dependencies` 结尾即视为依赖段**——裸 `dependencies` /
+/// `*-dependencies`（dev、build）/ `*.dependencies`（target 段）三形态全覆盖，
+/// dev/build 段不得回归；子表（如 `[dependencies.serde]`）段名以 crate 名结尾，
+/// 仍按段外忽略（文本解析口径，不引 toml 依赖）。
 fn dep_names(manifest: &str) -> Vec<String> {
-    const SECTIONS: &[&str] = &[
-        "[dependencies]",
-        "[dev-dependencies]",
-        "[build-dependencies]",
-    ];
     let mut names = Vec::new();
     let mut in_deps = false;
     for line in manifest.lines() {
         let line = line.trim();
         if line.starts_with('[') {
-            in_deps = SECTIONS.contains(&line);
+            let section = line.trim_start_matches('[').trim_end_matches(']');
+            in_deps = section.ends_with("dependencies");
             continue;
         }
         if !in_deps || line.starts_with('#') {
@@ -106,23 +105,25 @@ fn dep_names(manifest: &str) -> Vec<String> {
     names
 }
 
-/// 命令宏标记 = **独立成行**的 `#[tauri::command]`（前后仅空白）。
+/// 命令宏标记前缀（A1，spec §2）——**不含闭合符**：裸形态 `#[tauri::command]` 与带参形态
+/// `#[tauri::command(rename_all = "...")]` 同时命中。三处同步使用（`is_command_marker` /
+/// `has_command_marker` / `command_fns` 的 `match_indices`），不得再出现任何依赖闭合符
+/// `]`+换行的排除逻辑（否则带参形态被自己刚启用的规则再拒一次，等于没修）。
+const COMMAND_MARKER_PREFIX: &str = "#[tauri::command";
+
+/// 命令宏标记 = **行首锚定**（A1，spec §2）：所在行 `trim_start()` 后以
+/// `#[tauri::command` 前缀开头（= `text[..].trim_start().starts_with("#[tauri::command")`）。
 ///
-/// 行级口径的理由：本探针自己的注释/字符串里也写着 `#[tauri::command]` 字样，
-/// 若按子串匹配会把探针文件误判为命令文件、随后花括号配平必炸；
-/// 真实属性必独立成行（仓库代码风格一致），注释行/字符串行因带前后文本而不等值。
+/// 行首锚定的理由：本探针自己的注释/字符串里也写着 `#[tauri::command]` 字样，
+/// 若按子串匹配会把探针文件误判为命令文件、随后花括号配平必炸；注释行（`//`/`///`/`//!`）
+/// 与字符串/引用行因 trim 后不以 `#` 开头而天然排除，真实属性必在行首（允许缩进）。
 /// 用字符边界校验而非行偏移计算，CRLF/LF 检出差异下均成立。
 fn is_command_marker(text: &str, start: usize) -> bool {
-    let end = start + "#[tauri::command]".len();
-    let before = text[..start]
-        .chars()
-        .next_back()
-        .is_none_or(|c| matches!(c, '\n' | '\r' | ' ' | '\t'));
-    let after = text[end..]
-        .chars()
-        .next()
-        .is_none_or(|c| matches!(c, '\n' | '\r'));
-    before && after
+    if !text[start..].starts_with(COMMAND_MARKER_PREFIX) {
+        return false;
+    }
+    let before_on_line = text[..start].rsplit(['\n', '\r']).next().unwrap_or("");
+    before_on_line.trim().is_empty()
 }
 
 /// 命令函数（`#[tauri::command]` 修饰）的函数名 + 函数体全文（含属性后签名到配平右花括号）。
@@ -131,12 +132,13 @@ struct CommandFn {
     region: String,
 }
 
-/// 抽取文本中全部 `#[tauri::command]` 命令（只认标记行）：函数名取属性后的 `fn <name>`；
+/// 抽取文本中全部 `#[tauri::command]` 命令（只认行首锚定标记，见 `is_command_marker`）：
+/// 函数名取属性后的 `fn <name>`；
 /// 函数体从签名后第一个 `{` 起做花括号配平（本仓库命令体花括号成对，
 /// 含 `format!("{..} {..}")` / `json!({})` 等平衡字面量——若引入不成对字面量须换解析器）。
 fn command_fns(text: &str) -> Vec<CommandFn> {
     let mut out = Vec::new();
-    for (start, _) in text.match_indices("#[tauri::command]") {
+    for (start, _) in text.match_indices(COMMAND_MARKER_PREFIX) {
         if !is_command_marker(text, start) {
             continue;
         }
@@ -175,9 +177,9 @@ fn command_fns(text: &str) -> Vec<CommandFn> {
     out
 }
 
-/// 文本是否含命令宏标记（独立成行口径，见 `is_command_marker`）。
+/// 文本是否含命令宏标记（行首锚定口径，见 `is_command_marker`）。
 fn has_command_marker(text: &str) -> bool {
-    text.match_indices("#[tauri::command]")
+    text.match_indices(COMMAND_MARKER_PREFIX)
         .any(|(start, _)| is_command_marker(text, start))
 }
 
@@ -197,7 +199,7 @@ fn command_files() -> Vec<(PathBuf, String)> {
         .into_iter()
         .filter_map(|p| {
             let text = read_text(&p);
-            // 只认独立成行的属性标记（见 is_command_marker 口径）
+            // 只认行首锚定的属性标记（见 is_command_marker 口径）
             has_command_marker(&text).then_some((p, text))
         })
         .collect();
@@ -220,6 +222,28 @@ const SHELL_COMMANDS: &[&str] = &["app_info"];
 /// contract 是**契约单一事实源、零框架依赖**——本表之外任何依赖名一律红。
 const CONTRACT_DEP_ALLOWLIST: &[&str] = &["serde", "serde_json", "specta"];
 
+/// 断言 contract 清单依赖合规（零框架依赖禁名 + allowlist）——测试① 的 contract 分支。
+///
+/// 接受清单**文本**而非路径：诱导违规测试喂合成清单（零仓内违规文件），
+/// 工作区扫描测试喂真实 `crates/contract/Cargo.toml`——同一套判定，杜绝「测试绕过实现」。
+fn assert_contract_dep_direction(contract_manifest: &str) {
+    let contract_deps = dep_names(contract_manifest);
+    for forbidden in ["tauri", "tauri-shell-bench", "shellbench-shell-core"] {
+        assert!(
+            !contract_deps.iter().any(|d| d == forbidden),
+            "crates/contract 的依赖含 {forbidden}——contract 零框架依赖被破坏（spec §4 #5），\
+             实际依赖：{contract_deps:?}"
+        );
+    }
+    for dep in &contract_deps {
+        assert!(
+            CONTRACT_DEP_ALLOWLIST.contains(&dep.as_str()),
+            "crates/contract 出现 allowlist 外依赖 `{dep}`——contract 只许 serde/specta 族\
+             （Task 10 简报 Step 1 裁定）；新依赖须过决议后更新 CONTRACT_DEP_ALLOWLIST，实际依赖：{contract_deps:?}"
+        );
+    }
+}
+
 #[test]
 fn crate_dependency_direction_holds() {
     let root = workspace_root();
@@ -236,21 +260,7 @@ fn crate_dependency_direction_holds() {
 
     // contract：依赖 allowlist（serde/specta 族）之外一律红 + 禁名明示（spec §2.2/§2.4：零框架依赖）
     let contract = read_text(&root.join("crates/contract/Cargo.toml"));
-    let contract_deps = dep_names(&contract);
-    for forbidden in ["tauri", "tauri-shell-bench", "shellbench-shell-core"] {
-        assert!(
-            !contract_deps.iter().any(|d| d == forbidden),
-            "crates/contract 的依赖含 {forbidden}——contract 零框架依赖被破坏（spec §4 #5），\
-             实际依赖：{contract_deps:?}"
-        );
-    }
-    for dep in &contract_deps {
-        assert!(
-            CONTRACT_DEP_ALLOWLIST.contains(&dep.as_str()),
-            "crates/contract 出现 allowlist 外依赖 `{dep}`——contract 只许 serde/specta 族\
-             （Task 10 简报 Step 1 裁定）；新依赖须过决议后更新 CONTRACT_DEP_ALLOWLIST，实际依赖：{contract_deps:?}"
-        );
-    }
+    assert_contract_dep_direction(&contract);
 
     // src-tauri：方向接线完整性——应用层经可移植双 crate 接线（三件套注册面所在）
     let app = read_text(&root.join("src-tauri/Cargo.toml"));
@@ -268,40 +278,48 @@ fn crate_dependency_direction_holds() {
 // ② 命令宏分布表（裁定）——`#[tauri::command]` 只许 src-tauri/** 与 crates/shell-core/**。
 // ===========================================================================
 
+/// 断言单文件命令宏分布合规——测试② 的逐文件逻辑。
+///
+/// 接受 `(path, text)`：诱导违规测试注入合成文本（零仓内违规文件），
+/// 工作区扫描测试喂真实文件——同一套判定，杜绝「测试绕过实现」。
+fn assert_distribution_for_file(path: &Path, text: &str) {
+    let rel = rel_display(path);
+
+    // 分布表：仅 src-tauri/** 与 crates/shell-core/**（Task 10 简报 Step 1 裁定）
+    let allowed = rel.starts_with("src-tauri/") || rel.starts_with("crates/shell-core/");
+    assert!(
+        allowed,
+        "`#[tauri::command]` 出现在 {rel}——分布表违规：仅许 src-tauri/** 与 crates/shell-core/**"
+    );
+
+    // 契约层与前端显式禁令（断言消息独立，违规一眼定位层级）
+    assert!(
+        !rel.starts_with("crates/contract/"),
+        "`#[tauri::command]` 出现在契约层 {rel}——contract 零框架依赖（spec §2.2/§2.4）"
+    );
+    assert!(
+        !rel.starts_with("src/"),
+        "`#[tauri::command]` 出现在前端 {rel}（generated 已排除）——命令定义属 Rust 侧（spec §2.4 归属表）"
+    );
+
+    // 业务命令仅 src-tauri/**：shell-core 侧命令名须在壳命令注册表内
+    if rel.starts_with("crates/shell-core/") {
+        for cmd in command_fns(text) {
+            assert!(
+                SHELL_COMMANDS.contains(&cmd.name.as_str()),
+                "crates/shell-core 的 `{}` 不在壳命令注册表 SHELL_COMMANDS 内——\
+                 业务命令只许 src-tauri/**（spec §2.4 归属表）；新增壳命令须过决议并更新注册表",
+                cmd.name
+            );
+        }
+    }
+}
+
 #[test]
 fn command_macro_distribution_matches_table() {
     let root = workspace_root();
     for (path, text) in command_files() {
-        let rel = rel_display(&path);
-
-        // 分布表：仅 src-tauri/** 与 crates/shell-core/**（Task 10 简报 Step 1 裁定）
-        let allowed = rel.starts_with("src-tauri/") || rel.starts_with("crates/shell-core/");
-        assert!(
-            allowed,
-            "`#[tauri::command]` 出现在 {rel}——分布表违规：仅许 src-tauri/** 与 crates/shell-core/**"
-        );
-
-        // 契约层与前端显式禁令（断言消息独立，违规一眼定位层级）
-        assert!(
-            !rel.starts_with("crates/contract/"),
-            "`#[tauri::command]` 出现在契约层 {rel}——contract 零框架依赖（spec §2.2/§2.4）"
-        );
-        assert!(
-            !rel.starts_with("src/"),
-            "`#[tauri::command]` 出现在前端 {rel}（generated 已排除）——命令定义属 Rust 侧（spec §2.4 归属表）"
-        );
-
-        // 业务命令仅 src-tauri/**：shell-core 侧命令名须在壳命令注册表内
-        if rel.starts_with("crates/shell-core/") {
-            for cmd in command_fns(&text) {
-                assert!(
-                    SHELL_COMMANDS.contains(&cmd.name.as_str()),
-                    "crates/shell-core 的 `{}` 不在壳命令注册表 SHELL_COMMANDS 内——\
-                     业务命令只许 src-tauri/**（spec §2.4 归属表）；新增壳命令须过决议并更新注册表",
-                    cmd.name
-                );
-            }
-        }
+        assert_distribution_for_file(&path, &text);
     }
 
     // 壳命令实例确在扫描面内（Task 4 的 app_info 在 shell-core——非空面校验）
@@ -315,42 +333,156 @@ fn command_macro_distribution_matches_table() {
 // ③ 统一入口探针（B10）——命令函数体只有一行调 wrapper，绕过即红。
 // ===========================================================================
 
+/// 断言单文件统一入口路由合规——测试③ 的逐文件逻辑。
+///
+/// 接受 `(path, text)`：诱导违规测试注入合成文本（零仓内违规文件），
+/// 工作区扫描测试喂真实文件——同一套判定，杜绝「测试绕过实现」。
+fn assert_unified_entry_for_file(path: &Path, text: &str) {
+    let rel = rel_display(path);
+    let fns = command_fns(text);
+    assert!(
+        !fns.is_empty(),
+        "{rel} 含 `#[tauri::command]` 属性却解析不出命令函数——属性形态变化需同步本探针"
+    );
+    for cmd in &fns {
+        // A2（spec §2 方案①，裁定采纳）：命令体只认 wrapper 的**全限定精确串**——
+        // `use` 兜底与 `invoke(` 子串匹配一律移除，影子名（本地 `let invoke = ...` /
+        // `my_invoke(` 等）路径彻底关闭。src-tauri 侧须为 `shellbench_shell_core::invoke(`，
+        // shell-core 侧须为 `crate::invoke::invoke(`（两个调用点已改全限定形态）。
+        if rel.starts_with("src-tauri/") {
+            assert!(
+                cmd.region.contains("shellbench_shell_core::invoke("),
+                "{rel}::{} 的函数体不含 `shellbench_shell_core::invoke(`——绕过统一入口 wrapper\
+                 （spec §2.4：命令函数体只有一行调 wrapper；A2：仅认全限定精确串，use 兜底已废）",
+                cmd.name
+            );
+        } else if rel.starts_with("crates/shell-core/") {
+            assert!(
+                cmd.region.contains("crate::invoke::invoke("),
+                "{rel}::{} 的函数体不含 `crate::invoke::invoke(`——绕过 shell-core 统一入口 wrapper\
+                 （B10；A2：仅认全限定精确串，use 兜底已废）",
+                cmd.name
+            );
+        } else {
+            panic!(
+                "{rel}::{} 落在命令宏分布表之外——统一入口探针无法判定 wrapper 归属（分布表见断言②）",
+                cmd.name
+            );
+        }
+    }
+}
+
 #[test]
 fn command_bodies_route_through_unified_entry() {
     for (path, text) in command_files() {
-        let rel = rel_display(&path);
-        let fns = command_fns(&text);
-        assert!(
-            !fns.is_empty(),
-            "{rel} 含 `#[tauri::command]` 属性却解析不出命令函数——属性形态变化需同步本探针"
+        assert_unified_entry_for_file(&path, &text);
+    }
+}
+
+// ===========================================================================
+// 诱导违规测试（A 组 T10-1，spec §2）——统一入口探针三条规避路径必须判红。
+// 诱导违规内容一律**测试内合成文本**（零仓内违规文件，worktree clean 门禁）；
+// 注入方式 = 把合成 `(path, text)` / 清单文本喂给上面抽出的断言核心。
+// ===========================================================================
+
+#[cfg(test)]
+mod induced_tests {
+    use super::*;
+    use std::panic::UnwindSafe;
+
+    /// 捕获断言核心 panic 的消息：`Some(消息)` = 探针判红（违规被截获），
+    /// `None` = 探针放行（= 规避洞）。诱导测试断言 `Some` 且消息指向对应红线。
+    fn violation_of(f: impl FnOnce() + UnwindSafe) -> Option<String> {
+        std::panic::catch_unwind(f).err().and_then(|payload| {
+            payload
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+        })
+    }
+
+    /// A1 诱导：带参命令宏 `#[tauri::command(rename_all = "camelCase")]`（行首）放契约层——
+    /// 精确串匹配下完全不可见（分布表逃逸）；行首锚定后必须识别为命令宏并判分布表违规。
+    #[test]
+    fn param_form_command_marker_detected() {
+        // 合成文本用 `\n` 转义拼接（非多行 raw string）：诱导行不得在**本文件**里
+        // 以行首形态出现——否则工作区扫描会把探针文件自己判成命令文件（自污染）。
+        let text = concat!(
+            "#[tauri::command(rename_all = \"camelCase\")]\n",
+            "pub fn evil_cmd() -> Result<(), String> {\n",
+            "    Ok(())\n",
+            "}\n",
         );
-        for cmd in &fns {
-            // 函数体必须含 `invoke(`（wrapper 调用）——绕过 wrapper 直接构造返回值即红
+        assert!(
+            has_command_marker(text),
+            "带参命令宏必须识别为命令宏（A1：行首锚定 `#[tauri::command` 前缀，不依赖闭合符 `]`）"
+        );
+        let fns = command_fns(text);
+        assert_eq!(
+            fns.len(),
+            1,
+            "带参命令宏必须解析出命令函数（分布表/统一入口共用抽取）"
+        );
+        assert_eq!(fns[0].name, "evil_cmd", "命令名必须从带参形态签名中抽出");
+        let msg = violation_of(|| {
+            assert_distribution_for_file(Path::new("crates/contract/src/evil.rs"), text)
+        });
+        assert!(
+            msg.as_deref().is_some_and(|m| m.contains("分布表违规")),
+            "契约层的带参命令必须被分布表判违规——探针放行 = 洞，实际：{msg:?}"
+        );
+    }
+
+    /// A2 诱导：文件级 `use shellbench_shell_core::invoke;` + 命令体本地影子
+    /// `let invoke = other; invoke()`（无全限定）——use 兜底/子串匹配下放行（影子 invoke 逃逸）；
+    /// 兜底删除后只认全限定精确串，必须判统一入口违规。
+    #[test]
+    fn shadow_invoke_route_is_flagged() {
+        let text = concat!(
+            "use shellbench_shell_core::invoke;\n",
+            "\n",
+            "#[tauri::command]\n",
+            "pub fn shadow_cmd() -> Result<(), String> {\n",
+            "    let invoke = other;\n",
+            "    invoke()\n",
+            "}\n",
+        );
+        let msg = violation_of(|| {
+            assert_unified_entry_for_file(Path::new("src-tauri/src/commands/mod.rs"), text)
+        });
+        assert!(
+            msg.as_deref().is_some_and(|m| m.contains("统一入口")),
+            "影子 invoke 必须被统一入口断言判违规（A2：只认 `shellbench_shell_core::invoke(` / \
+             `crate::invoke::invoke(` 两种全限定精确串）——实际：{msg:?}"
+        );
+    }
+
+    /// A3 诱导：contract 清单把 `tauri` 塞进 `[target.'cfg(...)'.dependencies]`——
+    /// 精确段名下整段落入「段外忽略」（allowlist 逃逸）；段名 `ends_with("dependencies")`
+    /// 后必须被扫描并判零框架依赖违规。附 dev/build 段不得回归（A3 验收明示）。
+    #[test]
+    fn target_cfg_dependencies_scanned() {
+        let manifest = "[target.'cfg(unix)'.dependencies]\ntauri = \"2\"\n";
+        let msg = violation_of(|| assert_contract_dep_direction(manifest));
+        assert!(
+            msg.as_deref().is_some_and(|m| m.contains("tauri")),
+            "target 依赖段必须被扫描并判违规（A3）——探针放行 = 洞，实际：{msg:?}"
+        );
+
+        // 三形态全覆盖（A3）：裸 `dependencies` / `*-dependencies`（dev、build）/
+        // `*.dependencies`（target 段，含 `*.dev-dependencies`）——任一段落回「段外忽略」即红。
+        for section in [
+            "[dependencies]",
+            "[dev-dependencies]",
+            "[build-dependencies]",
+            "[target.'cfg(windows)'.dev-dependencies]",
+            "[target.'cfg(unix)'.build-dependencies]",
+        ] {
+            let text = format!("{section}\nserde = \"1\"\n");
             assert!(
-                cmd.region.contains("invoke("),
-                "{rel}::{} 的函数体不含 `invoke(`——绕过统一入口 wrapper（spec §2.4：命令函数体只有一行调 wrapper）",
-                cmd.name
+                dep_names(&text).iter().any(|d| d == "serde"),
+                "{section} 段必须被扫描（A3：段名 ends_with(\"dependencies\")，dev/build 段不得回归）"
             );
-            // wrapper 归属：src-tauri 侧须为 `shellbench_shell_core::invoke`（全限定或 use 后调用），
-            // shell-core 侧须为 `crate::invoke::invoke`——本地重定义同名 `invoke` 即红
-            if rel.starts_with("src-tauri/") {
-                let routed = cmd.region.contains("shellbench_shell_core::invoke(")
-                    || (text.contains("use shellbench_shell_core::invoke;")
-                        && cmd.region.contains("invoke("));
-                assert!(
-                    routed,
-                    "{rel}::{} 未路由到 `shellbench_shell_core::invoke`——统一入口唯一（spec §2.4 wrapper 归属表），\
-                     调用须全限定或 `use shellbench_shell_core::invoke` 后调用",
-                    cmd.name
-                );
-            } else if rel.starts_with("crates/shell-core/") {
-                assert!(
-                    text.contains("use crate::invoke::invoke;")
-                        || cmd.region.contains("crate::invoke::invoke("),
-                    "{rel}::{} 未路由到 shell-core 自身 wrapper `crate::invoke::invoke`（B10）",
-                    cmd.name
-                );
-            }
         }
     }
 }

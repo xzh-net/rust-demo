@@ -1,8 +1,6 @@
-//! `app_info` 壳命令（spec §3）：经统一入口 `invoke("app", "app_info", ...)`。
+//! `app_info` 壳命令（spec §3）：经统一入口 `crate::invoke::invoke("app", "app_info", ...)`（A2 全限定形态）。
 
 use shellbench_contract::{AppInfo, FrontendError, Platform};
-
-use crate::invoke::invoke;
 
 /// 应用信息（spec §3）。
 // 实现注：简报写的 `app: tauri::AppHandle` 在 tauri 2 默认展开为 `AppHandle<Wry>`，
@@ -10,7 +8,7 @@ use crate::invoke::invoke;
 // 不相容；此处最小泛化为 `AppHandle<R>`，Wry 用法下与冻结签名逐字等价。
 #[tauri::command]
 pub fn app_info<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<AppInfo, FrontendError> {
-    invoke("app", "app_info", || {
+    crate::invoke::invoke("app", "app_info", || {
         // product_name 缺省（None/空串）回退 "ShellBench"（mock 上下文 product_name 为 None）
         let name = app
             .config()

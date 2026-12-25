@@ -3,7 +3,6 @@
 //! 校验在闭包内执行（spec 五问五答）：`normalize_echo` → fail 故障注入开关 → 构造 `PingResult`。
 
 use shellbench_contract::{BackendCode, FrontendError, PingResult, ShellError};
-use shellbench_shell_core::invoke;
 
 /// echo 归一化（独立可测）：缺省/`null` → `Ok(None)`（`"pong"` 由调用方映射）；
 /// `Some(s)` 原样回显（含空串）；UTF-8 字节数 > 1024 → `SHELL_INVALID_ARGS`。
@@ -29,10 +28,11 @@ fn now_ms() -> u64 {
 
 /// 业务命令：统一入口 `invoke("demo", "demo_ping", ...)`，echo 归一化后按 fail 开关返回 `PingResult`。
 // 过程性说明（不进生成物）：demo 占位属 N1 例外（spec §3）；闭包内顺序按 spec 五问五答 =
-// `normalize_echo` → fail 故障注入开关 → 构造 `PingResult`。
+// `normalize_echo` → fail 故障注入开关 → 构造 `PingResult`。统一入口调用为 A2 全限定形态
+// `shellbench_shell_core::invoke(`（本行注释不进生成物，故不改上方 `///`——其文本逐字节进 bindings.ts）。
 #[tauri::command]
 pub fn demo_ping(echo: Option<String>, fail: Option<bool>) -> Result<PingResult, FrontendError> {
-    invoke("demo", "demo_ping", || {
+    shellbench_shell_core::invoke("demo", "demo_ping", || {
         let echo = normalize_echo(echo)?;
         if fail.unwrap_or(false) {
             return Err(ShellError::new(
