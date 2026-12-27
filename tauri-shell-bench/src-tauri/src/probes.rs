@@ -255,28 +255,37 @@ fn first_diff(generated: &[u8], committed: &[u8]) -> String {
 /// 返回临时产物路径——**末尾清理**（B4/T7-3：%TEMP% 零残留），
 /// `temp_bindings_cleaned_up` 复用本体据此自证。
 fn run_bindings_drift(tag: &str, allow_write_back: bool) -> PathBuf {
-    run_bindings_drift_inner(tag, allow_write_back, regenerate_enabled())
+    run_bindings_drift_inner(
+        tag,
+        allow_write_back,
+        regenerate_enabled(),
+        &bindings_target(),
+    )
 }
 
-/// 可注入核心（env 以参数注入，使门开情形可在测试内实证）：见 `run_bindings_drift`。
-fn run_bindings_drift_inner(tag: &str, allow_write_back: bool, regenerate: bool) -> PathBuf {
+/// 可注入核心（env 以参数注入使门开可测、目标路径注入使断言可隔离）：见 `run_bindings_drift`。
+fn run_bindings_drift_inner(
+    tag: &str,
+    allow_write_back: bool,
+    regenerate: bool,
+    target: &Path,
+) -> PathBuf {
     let tmp = temp_artifact(tag);
     export_bindings(&tmp);
     let generated = std::fs::read(&tmp).expect("读取临时生成物失败");
     assert!(!generated.is_empty(), "临时生成物为空字节：specta 导出异常");
 
-    let target = bindings_target();
-    write_back(&target, &generated, allow_write_back && regenerate);
+    write_back(target, &generated, allow_write_back && regenerate);
 
     // 门开且本路径不写回（meta 复用）时：入库文件可能正被唯一写回者截写/尚陈旧——
-    // 整段关断读取与比对，本路径对工作区零读写（默认门关路径行为不变）。
+    // 整段关断读取与比对，本路径对入库文件零读写（默认门关路径行为不变）。
     if allow_write_back || !regenerate {
         assert!(
             target.is_file(),
             "入库生成物缺失：{}（首跑红属预期；显式再生成：REGENERATE_BINDINGS=1 cargo test -p tauri-shell-bench）",
             target.display()
         );
-        let committed = std::fs::read(&target).expect("读取入库生成物失败");
+        let committed = std::fs::read(target).expect("读取入库生成物失败");
         assert!(
             !committed.is_empty(),
             "入库生成物为空字节：{}",
@@ -360,19 +369,21 @@ fn regenerate_gate_respects_env() {
     run_regenerate_gate("bindings-gate");
 }
 
-/// 评审 Important 1（Task 2）：`allow_write_back=false` 的复用路径即使在**门开**
-/// （显式模拟 `REGENERATE_BINDINGS=1`）时也必须对工作区**零读写**——`src/generated/
+/// 评审 Important 1 + 修复核验（Task 2）：`allow_write_back=false` 的复用路径即使在
+/// **门开**（显式模拟 `REGENERATE_BINDINGS=1`）时也必须**零写入**——`src/generated/
 /// bindings.ts` 的写回者唯一（`bindings_match_generated_output`），杜绝并行
-/// truncate+write 竞态与陈旧/瞬态读取。`regenerate` 以参数注入，使门开情形可测。
+/// truncate+write 竞态。`regenerate` 以参数注入使门开情形可测；**目标路径注入隔离
+/// 临时文件**——对真实入库文件 stat 会把合法写回者的同字节覆写误判为本路径违规
+/// （修复核验实测门开 6/8 flaky），对唯一临时目标断言则确定性且非空转
+/// （allow 门失效 → 目标被建；读段关断失效 → 目标缺失即 panic）。
 #[test]
 fn disallowed_write_back_never_touches_workspace_under_open_gate() {
-    let target = bindings_target();
-    let before = file_state(&target);
-    let tmp = run_bindings_drift_inner("meta-disallowed", false, true);
-    assert_eq!(
-        file_state(&target),
-        before,
-        "allow_write_back=false 即使门开也不得触碰工作区（单写点不变量，spec §5）"
+    let target = temp_artifact("meta-disallowed-target");
+    let tmp = run_bindings_drift_inner("meta-disallowed", false, true, &target);
+    assert!(
+        !target.exists(),
+        "allow_write_back=false 即使门开也绝不写目标（单写点不变量，spec §5）：{}",
+        target.display()
     );
     assert!(
         !tmp.exists(),
