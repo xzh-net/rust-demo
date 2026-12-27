@@ -1,6 +1,7 @@
 # 批次设计 · 探针/测试加固批（2026-12-25）
 
-> 版本：v0.2（评审一轮：F1–F3 修法重写、L1–L5 采纳、D2 扩展、附录 A 分诊台账入仓）
+> 版本：v0.3（实施回填；头行随修订记录行同步——设计文档 T16 规则）
+> 修订记录：v0.3（实施回填：Task 4 对 §6 验收清单逐项打勾补证据 + C4 实情注记，依赖归位提交 `f60c524`）；v0.2（评审一轮：F1–F3 修法重写、L1–L5 采纳、D2 扩展、附录 A 分诊台账入仓）
 > 状态：**待评审**（评审通过 → 实施计划 → 执行）
 > 依据：整支终审 deferred 分诊（权威版）+ 各任务评审 Minor 记录 + 冻结文档（设计文档 v0.10 / spec v0.7）
 > 硬顺序声明：**本批过审合并前，模块 2 不得新增任何命令**（终审分诊原文：T10-1 须先于命令 proliferation）
@@ -60,12 +61,19 @@
 
 ## 6. 验收标准
 
-- [ ] A 组三规避路径各有**诱导违规 → 红**证据，还原后全绿
-- [ ] B/C/D 每项修改后既有测试零回归；新增断言（B1/B2/C4/C5）有 RED→GREEN 证据
-- [ ] 全链门禁：`cargo fmt --check` / `clippy --locked --all-targets -D warnings` / `cargo test --locked` / `npm run build` / `npm test` / `git status --porcelain` 空
-- [ ] CI 推送后双 job 绿
-- [ ] 无任何冻结文档改动（本批零决议变更；若执行中发现规格问题 → 停，按 T(n+1)/预留条款走裁决，不就地改）
-- [ ] 实施报告粘贴 RED 实际输出（流程规则）
+- [x] A 组三规避路径各有**诱导违规 → 红**证据，还原后全绿
+  - 证据：Task 1 提交 `59012e6`——三诱导测试 RED 实证（panic 行号 416/453/467 与断言逐一吻合），还原后 29 绿；评审 Approved（`review-75a2526..59012e6`）
+- [x] B/C/D 每项修改后既有测试零回归；新增断言（B1/B2/C4/C5）有 RED→GREEN 证据
+  - 证据：B1/B2 = Task 2 `b019111` + 修复 `3840703`/`f7bfec5`（RED = 编译红 E0425，GREEN 33 绿）；C5×3 + C6 = Task 3 `5948953`（RED 实证：include 侧/围栏侧/收集守卫 + cause 五键）；D1/D2 = `f60c524`（33 绿零回归，两逃生口均未触发）；既有零回归 = 33 Rust 绿 + 16 vitest 绿逐名对照（Task 3 评审 Approved）
+  - **C4 实情注记（Task 3 评审 Important 1，必须留痕）**：C1-C3/C4 实测首跑绿=纯强度补强，RED 由 C5×3+C6 承担，详见 task-3-report 裁定①——C4 值断言在正确实现下结构上不可能红，不为凑 RED 破坏实现（评审已裁定接受实测；本行仅追加注记，验收行原文字未改）
+- [x] 全链门禁：`cargo fmt --check` / `clippy --locked --all-targets -D warnings` / `cargo test --locked` / `npm run build` / `npm test` / `git status --porcelain` 空
+  - 证据：Task 4 Step 3 实测（`f60c524` 前）：fmt exit 0 / clippy `-D warnings` exit 0 / cargo test 33（7+3+23）/ cargo build --locked exit 0 / npm ci exit 0 / npm run build exit 0 / npm test 16（4 文件）/ porcelain 仅含 3 个预期交付文件、提交后空
+- [x] CI 推送后双 job 绿
+  - 证据：run #25（`f60c524`）`licenses` + `windows (windows-latest)` 双 job success；run #24（`31727d3`）success（https://github.com/xzh-net/rust-demo/actions/runs/52094096351）
+- [x] 无任何冻结文档改动（本批零决议变更；若执行中发现规格问题 → 停，按 T(n+1)/预留条款走裁决，不就地改）
+  - 证据：Task 1/2/3 评审裁定⑥逐一核验（`git show --name-only` 零触碰冻结文档）；Task 4 仅动本 spec 的勾选/行追加/注记与版本头（Step 5 明许范围）+ 两 `Cargo.toml`/`Cargo.lock`（D1/D2）
+- [x] 实施报告粘贴 RED 实际输出（流程规则）
+  - 证据：task-1-report（三诱导 panic 行号 416/453/467）、task-2-report（编译红 E0425）、task-3-report（C5 三处 + C6 cause 五键 RED）逐份粘贴实际输出
 
 ## 7. 风险与注意
 
