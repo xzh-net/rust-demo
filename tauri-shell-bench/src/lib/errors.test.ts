@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { FrontendError } from '../generated/bindings'
 import { normalizeError, type ShellError } from './errors'
 
 // fixture：Spike-2 实测框架拒绝载荷（spec §2.2 回填，字符串原样）
@@ -63,8 +64,49 @@ describe('normalizeError', () => {
       expect(out.message).toBe(String(e))
       expectTraceShape(out)
     }
-    // message 取 String(e) 截断（与 contract::scrub 的 400 上限对齐）
+  })
+
+  // C2（spec C2 / T8-2）：截断断言精确值——不是 `<=400`（截到 0 也过），必须恰为 MESSAGE_MAX。
+  it('truncation_is_exactly_400：超长 message 精确截到 400', () => {
     const long = normalizeError('x'.repeat(1000))
-    expect(long.message.length).toBeLessThanOrEqual(400)
+    expect(long.message.length).toBe(400)
+    expect(long.message).toBe('x'.repeat(400))
+  })
+
+  // C4（spec C4 / T3-1）：四字段**值**逐一断言（此前仅键集断言，值透传无断言）。
+  it('from_shell_passthrough_values：code/message/retryable 与构造一致、traceId 断形态', () => {
+    const input: FrontendError = {
+      code: 'BIZ_DEMO_PING_FAILED',
+      message: 'demo:ping 故障注入触发',
+      traceId: 'abcd1234',
+      retryable: true,
+    }
+    const out = normalizeError(input)
+    expect(out.code).toBe(input.code)
+    expect(out.message).toBe(input.message)
+    expect(out.retryable).toBe(input.retryable)
+    // traceId 形态除外：断 len/hex（spec C4 修法行）
+    expect(out.traceId).toHaveLength(8)
+    expect(out.traceId).toMatch(/^[0-9a-f]{8}$/)
+  })
+
+  // C6（spec C6 / M6）：出端恒四字段——四键齐对象防御性 pick，多余键丢弃。
+  it('normalize_picks_four_fields_only：透传含额外键 → 输出恰四键', () => {
+    const input = {
+      code: 'BIZ_DEMO_PING_FAILED',
+      message: 'demo:ping 故障注入触发',
+      traceId: 'abcd1234',
+      retryable: false,
+      cause: '合成额外键（C6 防御纵深）',
+    }
+    const out = normalizeError(input)
+    expect(Object.keys(out).sort()).toEqual(['code', 'message', 'retryable', 'traceId'])
+    expect(out).toEqual({
+      code: 'BIZ_DEMO_PING_FAILED',
+      message: 'demo:ping 故障注入触发',
+      traceId: 'abcd1234',
+      retryable: false,
+    })
+    expect('cause' in out).toBe(false)
   })
 })

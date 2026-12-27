@@ -1,5 +1,5 @@
 // 前端错误归一化（spec §2.2，三层错误链路之 #1c）。
-// - 后端四字段 DTO → 原样透传；
+// - 后端四字段 DTO → 值原样透传（防御性 pick 四字段，多余键丢弃——spec C6）；
 // - 框架拒绝按**后缀特征**赋码——Spike-2 实测两种形态共享 `not allowed` 前缀，
 //   禁只匹配 `not allowed`；
 // - 其余一切 reject → SHELL_UNKNOWN。
@@ -45,7 +45,13 @@ function newTraceId(): string {
 
 export function normalizeError(e: unknown): ShellError {
   if (isFourFieldDto(e)) {
-    return e
+    // spec C6/M6：防御性 pick 四字段——多余键（如 cause）丢弃，"出端恒四字段"由归一化层自证。
+    return {
+      code: e.code,
+      message: e.message,
+      traceId: e.traceId,
+      retryable: e.retryable,
+    }
   }
   const text = String(e)
   const message = text.length > MESSAGE_MAX ? text.slice(0, MESSAGE_MAX) : text

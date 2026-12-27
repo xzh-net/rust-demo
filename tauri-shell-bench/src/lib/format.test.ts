@@ -7,7 +7,8 @@ const appInfo: AppInfo = {
   name: 'tauri-shell-bench',
   version: '0.1.0',
   platform: 'windows',
-  os: 'windows 10.0.26100',
+  // spec §3 格式 `{type} {arch} {release}`（B7 裁定冻结示例 `Windows_NT x64`，release 不锁值）
+  os: 'Windows_NT x64 10.0.26100',
   packaged: false,
 }
 
@@ -17,13 +18,14 @@ const pingResult: PingResult = {
 }
 
 describe('describeAppInfo', () => {
-  it('输出含 name/version/platform/os/packaged 五字段值', () => {
+  it('format_output_labels_fields：五字段带标签精确子串', () => {
+    // C3（spec C3 / T8-5）：`toContain('windows')`/`toContain('false')` 弱断言 → 带标签精确子串
     const out = describeAppInfo(appInfo)
-    expect(out).toContain('tauri-shell-bench')
-    expect(out).toContain('0.1.0')
-    expect(out).toContain('windows')
-    expect(out).toContain('windows 10.0.26100')
-    expect(out).toContain('false')
+    expect(out).toContain('name: tauri-shell-bench')
+    expect(out).toContain('version: 0.1.0')
+    expect(out).toContain('platform: windows')
+    expect(out).toContain('os: Windows_NT x64 10.0.26100')
+    expect(out).toContain('packaged: false')
   })
 })
 
