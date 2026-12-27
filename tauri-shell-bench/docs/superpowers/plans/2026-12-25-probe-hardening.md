@@ -97,21 +97,21 @@
 - Consumes: Task 7 生成物的四字段形状（既有）
 - Produces: `truncation_is_exactly_400`、`format_output_labels_fields`、`from_shell_passthrough_values`、`normalize_picks_four_fields_only`、`tsx_smoke_runs` 新测试
 
-- [ ] **Step 1: 基线确认**——`npm test` 当前 10 绿（记录，改后必须仍含这些用例）
+- [x] **Step 1: 基线确认**——`npm test` 当前 10 绿（记录，改后必须仍含这些用例）
 
-- [ ] **Step 2: 写失败测试**
+- [x] **Step 2: 写失败测试**
   - C4 `from_shell_passthrough_values`：四字段**值**逐一断言（code/message/retryable 与构造一致，traceId 形态）
   - C6 `normalize_picks_four_fields_only`：透传含额外键（如 `cause`）的对象 → 输出**恰四键**（当前原样透传 → 红）
   - C5 `tsx_smoke_runs`：真实 `.test.tsx` 文件内一个 trivial 断言——**当前 include 不含 .tsx → 该文件不被执行 = 红**（用 `expect(vi.getVisibleTestCount?...)` 不可靠——改为：冒烟文件内 `expect(true).toBe(true)` 之外，另在 `probes.test.ts` 断言 vitest 收集的测试文件列表包含 `smoke.test.tsx`（若 API 不可得，则以"include 扩展后该文件被执行"的等价机制实现——实现者选可验证方案并在报告说明）
   - C1/C2/C3 对既有测试的**加固改造**（正则 `/fail\s*:\s*true/`、`toBe(400)`、带标签精确子串 + 样本 os 改 `Windows_NT x64 <release>` 格式）——先改断言（可能红）再看实现是否需跟
 
-- [ ] **Step 3: RED 粘贴**
+- [x] **Step 3: RED 粘贴**
 
-- [ ] **Step 4: 实现**——C5 **双侧同批**：`vite.config.ts` include → `src/**/*.test.{ts,tsx}` **且** `probes.test.ts` 围栏排除 → `.test.{ts,tsx}`；C6 errors.ts 改防御性 pick 四字段；C1-C3 断言落地
+- [x] **Step 4: 实现**——C5 **双侧同批**：`vite.config.ts` include → `src/**/*.test.{ts,tsx}` **且** `probes.test.ts` 围栏排除 → `.test.{ts,tsx}`；C6 errors.ts 改防御性 pick 四字段；C1-C3 断言落地
 
-- [ ] **Step 5: GREEN**——`npm test` 全绿（**既有 10 用例 + 陷阱用例必须原样保持**）+ `npm run build` 绿
+- [x] **Step 5: GREEN**——`npm test` 全绿（**既有 10 用例 + 陷阱用例必须原样保持**）+ `npm run build` 绿
 
-- [ ] **Step 6: 提交**：`test(shell): 前端测试卫生与围栏加固（fail 正则/400 精确/格式标签/值透传/pick/tsx 围栏双侧）` → push
+- [x] **Step 6: 提交**：`test(shell): 前端测试卫生与围栏加固（fail 正则/400 精确/格式标签/值透传/pick/tsx 围栏双侧）` → push（提交 `5948953`；push 待网络恢复）
 
 ---
 
