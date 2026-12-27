@@ -380,6 +380,181 @@ fn command_bodies_route_through_unified_entry() {
 }
 
 // ===========================================================================
+// ④ B 组探针补强（spec §3 B1/B2）——窗口 label 静态断言 + 跨语言特征段三方比对。
+// ===========================================================================
+
+/// 捕获断言核心 panic 的消息（诱导/篡改测试共用）：`Some(消息)` = 探针判红（违规被截获），
+/// `None` = 探针放行（= 规避洞/漂移漏检）。测试断言 `Some` 且消息指向对应红线。
+fn violation_of(f: impl FnOnce() + std::panic::UnwindSafe) -> Option<String> {
+    std::panic::catch_unwind(f).err().and_then(|payload| {
+        payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+    })
+}
+
+/// B1（T6-3，spec §3）：断言 `tauri.conf.json` 文本的 `app.windows` 存在 `label == "main"`。
+///
+/// 用 serde_json 严格解析（JSON 手写文本切分不可靠；serde_json 已是本 crate 既有依赖）。
+/// 接受 conf **文本**：篡改模拟喂合成文本（零仓内违规文件），工作区测试喂真实 conf——
+/// 同一套判定，杜绝「测试绕过实现」。
+fn assert_window_label_main(conf: &str) {
+    let value: serde_json::Value =
+        serde_json::from_str(conf).unwrap_or_else(|e| panic!("tauri.conf.json 不是合法 JSON：{e}"));
+    let labels: Vec<&str> = value
+        .get("app")
+        .and_then(|app| app.get("windows"))
+        .and_then(|windows| windows.as_array())
+        .map(|windows| {
+            windows
+                .iter()
+                .filter_map(|w| w.get("label").and_then(|l| l.as_str()))
+                .collect()
+        })
+        .unwrap_or_else(|| panic!("tauri.conf.json 缺 app.windows 数组（或形状不符）"));
+    assert!(
+        labels.contains(&"main"),
+        "app.windows 缺 label == \"main\" 的窗口——capability windows = [\"main\"] 与配置漂移会迟到运行时才红\
+（T6-3/B1），实际 labels：{labels:?}"
+    );
+}
+
+/// B2（T9-3，spec §3）特征段三方比对的**固定基准**：spec §2.2 归一化码表固定串——
+/// 冻结竖井 spec `docs/superpowers/specs/2026-12-23-vertical-slice-design.md` §2.2。
+/// markdown 装饰（`**`/反引号）包裹使「从文档逐字提取」不可靠，故按「常量名 → 固定串」表
+/// 逐字照抄，文档侧以**存在性**校验为第三条腿（三方 = errors.ts / acl_tests.rs / 冻结 spec）。
+const SPEC_FEATURE_MARKERS: [(&str, &str); 3] = [
+    ("ACL_MARKER", "Permissions associated with this command"),
+    ("ACL_WINDOW_MARKER", "not allowed on window"),
+    ("NOT_FOUND_MARKER", "Command not found"),
+];
+
+/// 提取源码中的 `const <name> = '<value>'`（TS）/ `const <name>: &str = "<value>"`（Rust）
+/// 形态常量值：行首 `const ` 锚定 + 名字边界校验（防 `ACL_MARKER` 撞 `ACL_MARKER_X`），
+/// 取 `=` 后首个引号对之间的文本（特征段常量均为无转义简单字符串，见 B3 同款假设口径）。
+fn extract_const_value(src: &str, name: &str) -> Option<String> {
+    for line in src.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix("const ") else {
+            continue;
+        };
+        if !rest.starts_with(name) {
+            continue;
+        }
+        let after_name = &rest[name.len()..];
+        if after_name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        {
+            continue;
+        }
+        let Some(eq) = after_name.find('=') else {
+            continue;
+        };
+        let value = after_name[eq + 1..].trim();
+        let Some(quote) = value.chars().next() else {
+            continue;
+        };
+        if quote != '"' && quote != '\'' {
+            continue;
+        }
+        let value = &value[1..];
+        let Some(end) = value.find(quote) else {
+            continue;
+        };
+        return Some(value[..end].to_string());
+    }
+    None
+}
+
+/// B2（T9-3，spec §3）：`src/lib/errors.ts` 与 `src-tauri/src/acl_tests.rs` 的三个特征段
+/// 常量必须与 spec §2.2 固定串**三方一致**——任一漂移即红（Rust 侧不再是无防线的手工镜像）。
+/// 接受三方源码文本：篡改模拟喂合成文本（零仓内违规文件），工作区测试喂真实文件——同一套判定。
+fn assert_feature_markers_match(ts_src: &str, rust_src: &str, spec_src: &str) {
+    for (name, fixed) in SPEC_FEATURE_MARKERS {
+        let ts = extract_const_value(ts_src, name)
+            .unwrap_or_else(|| panic!("src/lib/errors.ts 缺常量 {name}——前端特征段提取失败"));
+        let rs = extract_const_value(rust_src, name).unwrap_or_else(|| {
+            panic!("src-tauri/src/acl_tests.rs 缺常量 {name}——Rust 侧特征段提取失败")
+        });
+        assert_eq!(
+            ts, fixed,
+            "{name} 在 src/lib/errors.ts 的值与 spec §2.2 固定串不一致——前端归一化特征段漂移：{ts:?} vs {fixed:?}"
+        );
+        assert_eq!(
+            rs, fixed,
+            "{name} 在 src-tauri/src/acl_tests.rs 的值与 spec §2.2 固定串不一致——Rust 侧归一化特征段漂移：{rs:?} vs {fixed:?}"
+        );
+        assert!(
+            spec_src.contains(fixed),
+            "冻结 spec §2.2 缺固定串 {fixed:?}（{name} 的权威值）——三方比对的 spec 腿断裂"
+        );
+    }
+}
+
+/// B1（T6-3，spec §3）：`src-tauri/tauri.conf.json` 的 `app.windows` 必须存在
+/// `label == "main"` 的窗口（capability `windows = ["main"]` 与窗口 label 逐字一致，
+/// 否则 ACL 拒绝所有命令——配置漂移不再迟到 Task 8/9 运行时才红）。
+#[test]
+fn window_label_main_is_asserted() {
+    let conf = read_text(&workspace_root().join("src-tauri/tauri.conf.json"));
+    assert_window_label_main(&conf);
+
+    // 篡改模拟（测试内存活，零仓内污染）：去掉 main label 的合成 conf 必须判红——自证断言非空转
+    let tampered = conf.replace("\"label\": \"main\"", "\"label\": \"other\"");
+    assert_ne!(
+        tampered, conf,
+        "篡改模拟未生效：tauri.conf.json 中找不到 `\"label\": \"main\"`"
+    );
+    let msg = violation_of(|| assert_window_label_main(&tampered));
+    assert!(
+        msg.as_deref().is_some_and(|m| m.contains("main")),
+        "缺 label main 的配置必须被判红（B1 自证）——放行即断言空转，实际：{msg:?}"
+    );
+}
+
+/// B2（T9-3，spec §3）：`src/lib/errors.ts` 与 `src-tauri/src/acl_tests.rs` 的三个特征段
+/// 常量必须与 spec §2.2 固定串三方一致——任一漂移即红（Rust 侧不再是无防线的手工镜像）。
+#[test]
+fn feature_markers_match_across_languages() {
+    let root = workspace_root();
+    let ts = read_text(&root.join("src/lib/errors.ts"));
+    let rust = read_text(&root.join("src-tauri/src/acl_tests.rs"));
+    let spec = read_text(&root.join("docs/superpowers/specs/2026-12-23-vertical-slice-design.md"));
+    assert_feature_markers_match(&ts, &rust, &spec);
+
+    // 篡改模拟（测试内存活，零仓内污染）：三方任一漂移都必须判红——自证比对非空转
+    let tampered_ts = ts.replace("not allowed on window", "not allowed on windowX");
+    let msg = violation_of(|| assert_feature_markers_match(&tampered_ts, &rust, &spec));
+    assert!(
+        msg.as_deref()
+            .is_some_and(|m| m.contains("ACL_WINDOW_MARKER")),
+        "errors.ts 特征段漂移必须判红（B2 自证）——实际：{msg:?}"
+    );
+
+    let tampered_rust = rust.replace("Command not found", "CommandNotFound");
+    let msg = violation_of(|| assert_feature_markers_match(&ts, &tampered_rust, &spec));
+    assert!(
+        msg.as_deref()
+            .is_some_and(|m| m.contains("NOT_FOUND_MARKER")),
+        "acl_tests.rs 特征段漂移必须判红（B2 自证）——实际：{msg:?}"
+    );
+
+    let tampered_spec = spec.replace(
+        "Permissions associated with this command",
+        "PERMISSIONS_MARKER_STRIPPED",
+    );
+    let msg = violation_of(|| assert_feature_markers_match(&ts, &rust, &tampered_spec));
+    assert!(
+        msg.as_deref()
+            .is_some_and(|m| m.contains("Permissions associated with this command")),
+        "spec §2.2 固定串缺失必须判红（B2 三方之 spec 腿自证）——实际：{msg:?}"
+    );
+}
+
+// ===========================================================================
 // 诱导违规测试（A 组 T10-1，spec §2）——统一入口探针三条规避路径必须判红。
 // 诱导违规内容一律**测试内合成文本**（零仓内违规文件，worktree clean 门禁）；
 // 注入方式 = 把合成 `(path, text)` / 清单文本喂给上面抽出的断言核心。
@@ -388,18 +563,6 @@ fn command_bodies_route_through_unified_entry() {
 #[cfg(test)]
 mod induced_tests {
     use super::*;
-    use std::panic::UnwindSafe;
-
-    /// 捕获断言核心 panic 的消息：`Some(消息)` = 探针判红（违规被截获），
-    /// `None` = 探针放行（= 规避洞）。诱导测试断言 `Some` 且消息指向对应红线。
-    fn violation_of(f: impl FnOnce() + UnwindSafe) -> Option<String> {
-        std::panic::catch_unwind(f).err().and_then(|payload| {
-            payload
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
-        })
-    }
 
     /// A1 诱导：带参命令宏 `#[tauri::command(rename_all = "camelCase")]`（行首）放契约层——
     /// 精确串匹配下完全不可见（分布表逃逸）；行首锚定后必须识别为命令宏并判分布表违规。

@@ -119,7 +119,18 @@ fn invoke_request(cmd: &str, args: serde_json::Value) -> InvokeRequest {
 }
 
 /// 提取 capability TOML 中 `permissions = [...]` 数组的字符串项
-/// （探针只关心数组成员，不为此引入 toml 依赖）
+/// （探针只关心数组成员，不为此引入 toml 依赖）。
+///
+/// **两条真实假设（B3/T6-1，L4 实证修正：支持多行数组——按字符找 `[...]` 不按行）**：
+/// ① **值为无转义引号的简单字符串**——按 `"` 切分取奇数段当值，值内含 `\"`（或改用
+/// 单引号 TOML 字符串）会错位/取空；
+/// ② **首个 `permissions=` 形态即真键**——`match_indices("permissions")` 取首个
+///    `head.trim_end() == "permissions"` 的 `=` 位置；description/注释里更早出现的
+///    同形文本（如注释行写 `permissions = ...`）会误命中为键。
+///
+/// 违反时的失败形态（断言③红即暴露）：解析错位/误命中 → 提取不到（或错取）引用项 →
+/// `three_way_manifest_consistency` 断言 3 判红——「capabilities/default.toml permissions
+/// 数组未引用 allow-*（三方之②断裂）」。
 fn permission_refs(capability: &str) -> Vec<String> {
     let key_at = capability
         .match_indices("permissions")
@@ -230,14 +241,16 @@ fn first_diff(generated: &[u8], committed: &[u8]) -> String {
     )
 }
 
-/// 漂移测试（默认只读）：临时生成物与入库文件**逐字节比对**。
+/// 漂移测试主体（B4 抽取共享）：导出临时产物 →（门开先写回）→ 与入库文件**逐字节比对**。
 ///
 /// - 目标缺失即红（首跑红属预期，见简报 Step 2）；
 /// - `REGENERATE_BINDINGS=1`（显式再生成）时先写回入库文件再比对——
 ///   这是 spec §5 唯一写回点，默认路径绝不写工作区。
-#[test]
-fn bindings_match_generated_output() {
-    let tmp = temp_artifact("bindings-match");
+///
+/// 返回临时产物路径——**末尾清理**（B4/T7-3：%TEMP% 零残留），
+/// `temp_bindings_cleaned_up` 复用本体据此自证。
+fn run_bindings_drift(tag: &str) -> PathBuf {
+    let tmp = temp_artifact(tag);
     export_bindings(&tmp);
     let generated = std::fs::read(&tmp).expect("读取临时生成物失败");
     assert!(!generated.is_empty(), "临时生成物为空字节：specta 导出异常");
@@ -262,22 +275,33 @@ fn bindings_match_generated_output() {
         first_diff(&generated, &committed),
         target.display()
     );
+
+    let _ = std::fs::remove_file(&tmp); // B4（T7-3）：临时产物不残留 %TEMP%
+    tmp
 }
 
-/// env 门测试：门机制双向实证 + 「`REGENERATE_BINDINGS` 未设 → 测试路径不写 `src/generated/`」。
-///
-/// 门开方向的真实写回（工作区）由 `bindings_match_generated_output` 在同一门下完成并逐字节比对；
-/// 本测试只用临时探针验门机制、默认运行做工作区「未写」前后指纹比对（并发安全：单写点原则）。
+/// 漂移测试（默认只读）：临时生成物与入库文件**逐字节比对**（主体见 `run_bindings_drift`）。
 #[test]
-fn regenerate_gate_respects_env() {
+fn bindings_match_generated_output() {
+    run_bindings_drift("bindings-match");
+}
+
+/// env 门测试主体（B4 抽取共享）：门机制双向实证 + 「`REGENERATE_BINDINGS` 未设 →
+/// 测试路径不写 `src/generated/`」。
+///
+/// 门开方向的真实写回（工作区）由 `run_bindings_drift` 在同一门下完成并逐字节比对；
+/// 本主体只用临时探针验门机制、默认运行做工作区「未写」前后指纹比对（并发安全：单写点原则）。
+/// 返回三个临时产物路径——**末尾清理**（B4/T7-3：%TEMP% 零残留；门关探针本就不落盘），
+/// `temp_bindings_cleaned_up` 复用本体据此自证。
+fn run_regenerate_gate(base: &str) -> Vec<PathBuf> {
     // 生成物只落临时目录（比对临时产物即可）
-    let tmp = temp_artifact("bindings-gate");
+    let tmp = temp_artifact(base);
     export_bindings(&tmp);
     let generated = std::fs::read(&tmp).expect("读取临时生成物失败");
     assert!(!generated.is_empty(), "临时生成物为空字节：specta 导出异常");
 
     // 门机制双向（探针目标均在临时目录，绝不碰工作区）
-    let probe_off = temp_artifact("gate-off");
+    let probe_off = temp_artifact(&format!("{base}-off"));
     assert!(
         !write_back(&probe_off, &generated, false),
         "env 门关必须拒绝写回"
@@ -287,7 +311,7 @@ fn regenerate_gate_respects_env() {
         "env 门关不得产生写回文件：{}",
         probe_off.display()
     );
-    let probe_on = temp_artifact("gate-on");
+    let probe_on = temp_artifact(&format!("{base}-on"));
     assert!(
         write_back(&probe_on, &generated, true),
         "env 门开必须执行写回"
@@ -308,6 +332,37 @@ fn regenerate_gate_respects_env() {
             file_state(&target),
             before,
             "REGENERATE_BINDINGS 未设，测试路径不得写 src/generated/（spec §5：默认绝不写工作区）"
+        );
+    }
+
+    let _ = std::fs::remove_file(&tmp); // B4（T7-3）：临时产物不残留 %TEMP%
+    let _ = std::fs::remove_file(&probe_on); // B4：门开探针同为 %TEMP% 临时产物（门关探针不落盘）
+    vec![tmp, probe_off, probe_on]
+}
+
+/// env 门测试：门机制双向实证 + 默认运行不写工作区（主体见 `run_regenerate_gate`）。
+#[test]
+fn regenerate_gate_respects_env() {
+    run_regenerate_gate("bindings-gate");
+}
+
+/// B4（T7-3，spec §3）：漂移测试跑完后其临时产物必须已清理——%TEMP% 零残留。
+/// 复用两个测试主体（唯一 tag/base：与并行的真实测试同 pid 不同 tag，互不干扰）自证。
+#[test]
+fn temp_bindings_cleaned_up() {
+    let drift_tmp = run_bindings_drift("bindings-clean-match");
+    assert!(
+        !drift_tmp.exists(),
+        "漂移测试跑完后临时文件必须清理（B4/T7-3）：{}",
+        drift_tmp.display()
+    );
+
+    let gate_temps = run_regenerate_gate("bindings-clean-gate");
+    for path in &gate_temps {
+        assert!(
+            !path.exists(),
+            "env 门测试跑完后临时产物必须清理（B4/T7-3）：{}",
+            path.display()
         );
     }
 }
