@@ -42,7 +42,7 @@
 - Consumes: 现有探针结构（`SECTIONS`、`command_files()`、分布表/方向/统一入口三断言）
 - Produces: 三种规避形态的识别能力（带参命令宏 / 影子 invoke / target 依赖段）；调用点全限定形态——后续任务的探针基线
 
-- [ ] **Step 1: 写三个诱导违规测试（当前实现下应红——证明洞存在）**
+- [x] **Step 1: 写三个诱导违规测试（当前实现下应红——证明洞存在）**
 
 测试名照录（合成文本传入探针核心函数，**不写入任何仓内文件**）：
 - `param_form_command_marker_detected`：文本含 `#[tauri::command(rename_all = "camelCase")]`（行首）→ 分布表逻辑必须识别为命令宏（当前精确串匹配 → 红）
@@ -51,16 +51,16 @@
 
 若探针核心当前不可注入文本（只读文件），**先做最小重构**：把匹配/断言逻辑抽为接受 `(path, text)` 的函数，文件扫描只做收集——重构本身不改语义，既有测试保持绿。
 
-- [ ] **Step 2: 粘贴 RED 输出**（三测逐个的失败信息）
+- [x] **Step 2: 粘贴 RED 输出**（三测逐个的失败信息）
 
-- [ ] **Step 3: 实现 A1/A2/A3（spec §2 精确值）**
+- [x] **Step 3: 实现 A1/A2/A3（spec §2 精确值）**
   - A1：三处改行首锚定，删除依赖闭合符 `]`+换行的旧排除
   - A2：删 use 兜底；探针只认 `shellbench_shell_core::invoke(` / `crate::invoke::invoke(`；**两个调用点改全限定**（`commands/mod.rs` 的 demo_ping、`app_info.rs` 的 app_info——若 shell-core 侧本就是模块内直调，改为 `crate::invoke::invoke(`）
   - A3：段名 `ends_with("dependencies")`；确认裸/`*-`/`*.` 三形态
 
-- [ ] **Step 4: GREEN**——三诱导测试绿 + **全量既有探针/测试回归绿**（若既有测试变红：判断是"原断言更松"的发现 → 补强该断言，报告记录；禁止放宽新规则）
+- [x] **Step 4: GREEN**——三诱导测试绿 + **全量既有探针/测试回归绿**（若既有测试变红：判断是"原断言更松"的发现 → 补强该断言，报告记录；禁止放宽新规则）
 
-- [ ] **Step 5: 门禁 + 提交**：fmt / clippy / `cargo test --locked` / npm 双件 → `test(shell): 统一入口探针匹配规则加固（带参宏/影子 invoke/target 依赖段，spec A1-A3）` → push
+- [x] **Step 5: 门禁 + 提交**：fmt / clippy / `cargo test --locked` / npm 双件 → `test(shell): 统一入口探针匹配规则加固（带参宏/影子 invoke/target 依赖段，spec A1-A3）` → push（提交 `59012e6`）
 
 ---
 
