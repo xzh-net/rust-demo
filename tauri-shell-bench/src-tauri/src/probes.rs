@@ -159,8 +159,10 @@ fn permission_refs(capability: &str) -> Vec<String> {
 // 机制（spec §5 冻结）：
 // - 默认 `cargo test`：导出到临时目录 → 与入库文件**逐字节比对**，绝不写工作区；
 // - 显式再生成：`REGENERATE_BINDINGS=1 cargo test -p tauri-shell-bench` 才写回
-//   `src/generated/bindings.ts`（唯一写回点在 `bindings_match_generated_output`，
-//   写回后同测试立即逐字节比对——单写点避免并发写竞态）。
+//   `src/generated/bindings.ts`（唯一写回者 = `bindings_match_generated_output`
+//   调用 `run_bindings_drift(tag, true)`；写回后同测试立即逐字节比对——单写点避免
+//   并发写竞态。`temp_bindings_cleaned_up` 复用主体恒传 `allow_write_back=false`，
+//   门开时对工作区零读写，由 `disallowed_write_back_never_touches_workspace_under_open_gate` 钉死）。
 //
 // 单一源原则：导出一律复用 `crate::specta_builder`（`collect_commands!` 清单唯一收集点），
 // 测试不得复制命令清单。
@@ -241,40 +243,52 @@ fn first_diff(generated: &[u8], committed: &[u8]) -> String {
     )
 }
 
-/// 漂移测试主体（B4 抽取共享）：导出临时产物 →（门开先写回）→ 与入库文件**逐字节比对**。
+/// 漂移测试主体（B4 抽取共享）：导出临时产物 →（门开且允许时先写回）→ 与入库文件**逐字节比对**。
 ///
 /// - 目标缺失即红（首跑红属预期，见简报 Step 2）；
 /// - `REGENERATE_BINDINGS=1`（显式再生成）时先写回入库文件再比对——
 ///   这是 spec §5 唯一写回点，默认路径绝不写工作区。
 ///
+/// `allow_write_back=false`（评审 Important 1：meta 复用路径）时**对工作区零读写**——
+/// 写回与入库文件读取/比对一并关断，杜绝门开时与真实测试并行 truncate+write 竞态。
+///
 /// 返回临时产物路径——**末尾清理**（B4/T7-3：%TEMP% 零残留），
 /// `temp_bindings_cleaned_up` 复用本体据此自证。
-fn run_bindings_drift(tag: &str) -> PathBuf {
+fn run_bindings_drift(tag: &str, allow_write_back: bool) -> PathBuf {
+    run_bindings_drift_inner(tag, allow_write_back, regenerate_enabled())
+}
+
+/// 可注入核心（env 以参数注入，使门开情形可在测试内实证）：见 `run_bindings_drift`。
+fn run_bindings_drift_inner(tag: &str, allow_write_back: bool, regenerate: bool) -> PathBuf {
     let tmp = temp_artifact(tag);
     export_bindings(&tmp);
     let generated = std::fs::read(&tmp).expect("读取临时生成物失败");
     assert!(!generated.is_empty(), "临时生成物为空字节：specta 导出异常");
 
     let target = bindings_target();
-    write_back(&target, &generated, regenerate_enabled());
+    write_back(&target, &generated, allow_write_back && regenerate);
 
-    assert!(
-        target.is_file(),
-        "入库生成物缺失：{}（首跑红属预期；显式再生成：REGENERATE_BINDINGS=1 cargo test -p tauri-shell-bench）",
-        target.display()
-    );
-    let committed = std::fs::read(&target).expect("读取入库生成物失败");
-    assert!(
-        !committed.is_empty(),
-        "入库生成物为空字节：{}",
-        target.display()
-    );
-    assert!(
-        generated == committed,
-        "绑定漂移：临时生成物与入库文件逐字节不一致——{}\n入库文件：{}\n显式再生成写回：REGENERATE_BINDINGS=1 cargo test -p tauri-shell-bench",
-        first_diff(&generated, &committed),
-        target.display()
-    );
+    // 门开且本路径不写回（meta 复用）时：入库文件可能正被唯一写回者截写/尚陈旧——
+    // 整段关断读取与比对，本路径对工作区零读写（默认门关路径行为不变）。
+    if allow_write_back || !regenerate {
+        assert!(
+            target.is_file(),
+            "入库生成物缺失：{}（首跑红属预期；显式再生成：REGENERATE_BINDINGS=1 cargo test -p tauri-shell-bench）",
+            target.display()
+        );
+        let committed = std::fs::read(&target).expect("读取入库生成物失败");
+        assert!(
+            !committed.is_empty(),
+            "入库生成物为空字节：{}",
+            target.display()
+        );
+        assert!(
+            generated == committed,
+            "绑定漂移：临时生成物与入库文件逐字节不一致——{}\n入库文件：{}\n显式再生成写回：REGENERATE_BINDINGS=1 cargo test -p tauri-shell-bench",
+            first_diff(&generated, &committed),
+            target.display()
+        );
+    }
 
     let _ = std::fs::remove_file(&tmp); // B4（T7-3）：临时产物不残留 %TEMP%
     tmp
@@ -283,7 +297,7 @@ fn run_bindings_drift(tag: &str) -> PathBuf {
 /// 漂移测试（默认只读）：临时生成物与入库文件**逐字节比对**（主体见 `run_bindings_drift`）。
 #[test]
 fn bindings_match_generated_output() {
-    run_bindings_drift("bindings-match");
+    run_bindings_drift("bindings-match", true);
 }
 
 /// env 门测试主体（B4 抽取共享）：门机制双向实证 + 「`REGENERATE_BINDINGS` 未设 →
@@ -346,11 +360,32 @@ fn regenerate_gate_respects_env() {
     run_regenerate_gate("bindings-gate");
 }
 
+/// 评审 Important 1（Task 2）：`allow_write_back=false` 的复用路径即使在**门开**
+/// （显式模拟 `REGENERATE_BINDINGS=1`）时也必须对工作区**零读写**——`src/generated/
+/// bindings.ts` 的写回者唯一（`bindings_match_generated_output`），杜绝并行
+/// truncate+write 竞态与陈旧/瞬态读取。`regenerate` 以参数注入，使门开情形可测。
+#[test]
+fn disallowed_write_back_never_touches_workspace_under_open_gate() {
+    let target = bindings_target();
+    let before = file_state(&target);
+    let tmp = run_bindings_drift_inner("meta-disallowed", false, true);
+    assert_eq!(
+        file_state(&target),
+        before,
+        "allow_write_back=false 即使门开也不得触碰工作区（单写点不变量，spec §5）"
+    );
+    assert!(
+        !tmp.exists(),
+        "临时产物必须已清理（B4/T7-3）：{}",
+        tmp.display()
+    );
+}
+
 /// B4（T7-3，spec §3）：漂移测试跑完后其临时产物必须已清理——%TEMP% 零残留。
 /// 复用两个测试主体（唯一 tag/base：与并行的真实测试同 pid 不同 tag，互不干扰）自证。
 #[test]
 fn temp_bindings_cleaned_up() {
-    let drift_tmp = run_bindings_drift("bindings-clean-match");
+    let drift_tmp = run_bindings_drift("bindings-clean-match", false);
     assert!(
         !drift_tmp.exists(),
         "漂移测试跑完后临时文件必须清理（B4/T7-3）：{}",
