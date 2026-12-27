@@ -125,27 +125,27 @@
 - Consumes: 前三任务全部绿
 - Produces: dev-dep 归位的两份 manifest；spec 验收回填
 
-- [ ] **Step 1: D1——tauri test feature 归位**
+- [x] **Step 1: D1——tauri test feature 归位**
   - 两 crate：`[dependencies]` 的 tauri 去掉 `features = ["test"]`，`[dev-dependencies]` 加 `tauri = { version = "2.13.1", features = ["test"] }`
   - `cargo test --locked` 验证（单测仍可用 `tauri::test`）
   - **逃生口**：若编译/feature 统一失败 → 回滚该 crate，报告记录实测错误与结论（另一 crate 照做）
 
-- [ ] **Step 2: D2——serde_json 归位 + serde 移除实验**
+- [x] **Step 2: D2——serde_json 归位 + serde 移除实验**
   - `serde_json` 移 `[dev-dependencies]`（版本逐字）
   - **实验**：`serde` 从 `[dependencies]` 移除 → `cargo test --locked`：
     - 绿 → 保留移除，报告记录（宏未引用）
     - 红（`#[tauri::command]` 宏按 `::serde::` 引用）→ 回滚 serde，报告记录实测错误——**两种结果都是合格交付**
 
-- [ ] **Step 3: 全链终验**：fmt / clippy / `cargo test --locked` / `cargo build --locked` / `npm ci` / `npm run build` / `npm test` / `git status --porcelain` 空
+- [x] **Step 3: 全链终验**：fmt / clippy / `cargo test --locked` / `cargo build --locked` / `npm ci` / `npm run build` / `npm test` / `git status --porcelain` 空
 
-- [ ] **Step 4: 推送 + CI 确认**（双 job 绿；失败重试 ≤2 后注明）
+- [x] **Step 4: 推送 + CI 确认**（双 job 绿；失败重试 ≤2 后注明）——run #25/#26 双 job success
 
-- [ ] **Step 5: 验收回填（T13 硬规则②）**
+- [x] **Step 5: 验收回填（T13 硬规则②）**
   - spec §6 验收清单逐项打勾 + 每项补证据（提交号/CI run）
   - spec 修订记录加行：`v0.3（实施回填）`，版本头按 T16 同步规则升 v0.3
   - **只做勾选/行追加，不改任何规格文字**
 
-- [ ] **Step 6: 终提交**：`chore(shell): 加固批完成——依赖归位与验收回填（spec v0.3）` → push → 确认 CI 绿
+- [x] **Step 6: 终提交**：`chore(shell): 加固批完成——依赖归位与验收回填（spec v0.3）` → push → 确认 CI 绿（`9973841`，run #26 success）
 
 ---
 
