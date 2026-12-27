@@ -7,11 +7,12 @@ license.workspace = true
 # 依赖版本与 src-tauri/Cargo.toml 逐字一致（版本裁决，勿改）
 # os_info：T15 许可边界内（MIT）
 [dependencies]
-tauri = { version = "2.13.1", features = ["test"] }
+tauri = "2.13.1"
 os_info = "3"
 shellbench-contract = { path = "../contract" }
 
 [dev-dependencies]
+tauri = { version = "2.13.1", features = ["test"] }
 serde_json = "1.0.157"
 
 # 构建期：Windows manifest 嵌入（build.rs），根因同 src-tauri/build.rs 的 Spike-1 注释

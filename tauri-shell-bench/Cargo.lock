@@ -2992,7 +2992,6 @@ dependencies = [
 name = "tauri-shell-bench"
 version = "0.1.0"
 dependencies = [
- "serde",
  "serde_json",
  "shellbench-contract",
  "shellbench-shell-core",
