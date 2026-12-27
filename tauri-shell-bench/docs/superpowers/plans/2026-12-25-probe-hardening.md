@@ -74,16 +74,16 @@
 - Consumes: Task 1 的匹配重构（探针核心可注入）
 - Produces: `window_label_main_is_asserted`、`feature_markers_match_across_languages`、`temp_bindings_cleaned_up` 三个新测试；B3 假设注释
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
   - `window_label_main_is_asserted`：读 `src-tauri/tauri.conf.json`，断言 `app.windows` 存在 `label == "main"`（当前无 → 红）
   - `feature_markers_match_across_languages`：从 `src/lib/errors.ts` 提取三个特征段常量（`Permissions associated with this command` / `not allowed on window` / `Command not found`），与 Rust 侧常量（acl_tests/errors 中的对应串）+ spec §2.2 固定串**三方比对**（构造不一致 → 红的机制自证：测试内做一次篡改模拟断言会红）
   - `temp_bindings_cleaned_up`：漂移测试跑完后其临时文件不存在（当前无清理 → 红）
 
-- [ ] **Step 2: RED 粘贴**
+- [x] **Step 2: RED 粘贴**
 
-- [ ] **Step 3: 实现**——B1 conf JSON 断言；B2 跨语言比对函数；B3 在 `permission_refs` 注释写准两条真实假设（值为无转义引号简单字符串；首个 `permissions=` 即真键）+ 违反时失败形态；B4 漂移测试两分支末尾 `let _ = std::fs::remove_file(&tmp);`
+- [x] **Step 3: 实现**——B1 conf JSON 断言；B2 跨语言比对函数；B3 在 `permission_refs` 注释写准两条真实假设（值为无转义引号简单字符串；首个 `permissions=` 即真键）+ 违反时失败形态；B4 漂移测试两分支末尾 `let _ = std::fs::remove_file(&tmp);`
 
-- [ ] **Step 4: GREEN + 门禁 + 提交**：`test(shell): 探针补强（窗口 label 静态断言/跨语言 marker 漂移/解析假设/临时清理）` → push
+- [x] **Step 4: GREEN + 门禁 + 提交**：`test(shell): 探针补强（窗口 label 静态断言/跨语言 marker 漂移/解析假设/临时清理）` → push（提交 `b019111` + 评审修复 `3840703`/`f7bfec5`）
 
 ---
 
