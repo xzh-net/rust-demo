@@ -420,6 +420,57 @@ fn assert_window_label_main(conf: &str) {
     );
 }
 
+/// 模块 2 T2（spec D1/D7）：断言 `tauri.conf.json` 文本的 `app.windows[0]`（label == "main"）
+/// 为 P0 冻结的无边框创建形态——`decorations === false`、`visible === false`、
+/// `minWidth === 960`、`minHeight === 640`、`label === "main"`（D1 声明式 conf 落定，
+/// D7 静态断言红→绿；Task 7 DoD 引用本测试）。
+///
+/// serde_json 严格解析（同 B1 口径），接受 conf **文本**：篡改模拟喂合成文本（零仓内违规
+/// 文件），工作区测试喂真实 conf——同一套判定，杜绝「测试绕过实现」。
+fn assert_window_shape_frameless(conf: &str) {
+    let value: serde_json::Value =
+        serde_json::from_str(conf).unwrap_or_else(|e| panic!("tauri.conf.json 不是合法 JSON：{e}"));
+    let window = value
+        .get("app")
+        .and_then(|app| app.get("windows"))
+        .and_then(|windows| windows.as_array())
+        .and_then(|windows| windows.first())
+        .unwrap_or_else(|| {
+            panic!("tauri.conf.json 缺 app.windows 数组或为空（windows[0] 不存在）")
+        });
+
+    assert_eq!(
+        window.get("label").and_then(|l| l.as_str()),
+        Some("main"),
+        "app.windows[0] label 必须为 \"main\"（与 B1/capability windows 逐字一致）——实际：{:?}",
+        window.get("label")
+    );
+    assert_eq!(
+        window.get("decorations").and_then(|d| d.as_bool()),
+        Some(false),
+        "app.windows[0] decorations 必须为 false（P0 无边框形态，spec D1/D7）——实际：{:?}",
+        window.get("decorations")
+    );
+    assert_eq!(
+        window.get("visible").and_then(|v| v.as_bool()),
+        Some(false),
+        "app.windows[0] visible 必须为 false（揭示三路兜底的起点，spec D1/D7）——实际：{:?}",
+        window.get("visible")
+    );
+    assert_eq!(
+        window.get("minWidth").and_then(|w| w.as_u64()),
+        Some(960),
+        "app.windows[0] minWidth 必须为 960（spec D1/D7）——实际：{:?}",
+        window.get("minWidth")
+    );
+    assert_eq!(
+        window.get("minHeight").and_then(|h| h.as_u64()),
+        Some(640),
+        "app.windows[0] minHeight 必须为 640（spec D1/D7）——实际：{:?}",
+        window.get("minHeight")
+    );
+}
+
 /// B2（T9-3，spec §3）特征段三方比对的**固定基准**：spec §2.2 归一化码表固定串——
 /// 冻结竖井 spec `docs/superpowers/specs/2026-12-23-vertical-slice-design.md` §2.2。
 /// markdown 装饰（`**`/反引号）包裹使「从文档逐字提取」不可靠，故按「常量名 → 固定串」表
@@ -512,6 +563,50 @@ fn window_label_main_is_asserted() {
     assert!(
         msg.as_deref().is_some_and(|m| m.contains("main")),
         "缺 label main 的配置必须被判红（B1 自证）——放行即断言空转，实际：{msg:?}"
+    );
+}
+
+/// 模块 2 T2（spec D1/D7）：`tauri.conf.json` `app.windows[0]` 的无边框创建形态静态断言
+/// ——`decorations:false` / `visible:false` / `minWidth:960` / `minHeight:640` / `label:"main"`
+/// 五字段逐字钉死（P0 冻结形态，Task 7 DoD 引用本测试名）。
+#[test]
+fn window_shape_is_frameless() {
+    let conf = read_text(&workspace_root().join("src-tauri/tauri.conf.json"));
+    assert_window_shape_frameless(&conf);
+
+    // 篡改模拟（测试内存活，零仓内污染）：五字段任一漂移必须判红——自证断言非空转。
+    // 布尔/数值/字符串三类型各取一例（decorations/minWidth/label），同一套判定。
+    let tampered = conf.replace("\"decorations\": false", "\"decorations\": true");
+    assert_ne!(
+        tampered, conf,
+        "篡改模拟未生效：tauri.conf.json 中找不到 `\"decorations\": false`"
+    );
+    let msg = violation_of(|| assert_window_shape_frameless(&tampered));
+    assert!(
+        msg.as_deref().is_some_and(|m| m.contains("decorations")),
+        "decorations 漂移必须判红（D1 无边框自证）——放行即断言空转，实际：{msg:?}"
+    );
+
+    let tampered = conf.replace("\"minWidth\": 960", "\"minWidth\": 1024");
+    assert_ne!(
+        tampered, conf,
+        "篡改模拟未生效：tauri.conf.json 中找不到 `\"minWidth\": 960`"
+    );
+    let msg = violation_of(|| assert_window_shape_frameless(&tampered));
+    assert!(
+        msg.as_deref().is_some_and(|m| m.contains("minWidth")),
+        "minWidth 漂移必须判红（D1 最小尺寸自证）——放行即断言空转，实际：{msg:?}"
+    );
+
+    let tampered = conf.replace("\"label\": \"main\"", "\"label\": \"other\"");
+    assert_ne!(
+        tampered, conf,
+        "篡改模拟未生效：tauri.conf.json 中找不到 `\"label\": \"main\"`"
+    );
+    let msg = violation_of(|| assert_window_shape_frameless(&tampered));
+    assert!(
+        msg.as_deref().is_some_and(|m| m.contains("label")),
+        "label 漂移必须判红（与 B1 同源自证）——放行即断言空转，实际：{msg:?}"
     );
 }
 
