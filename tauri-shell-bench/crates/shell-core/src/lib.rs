@@ -11,14 +11,17 @@
 //! T10 竖井验收落地边界探针（`src-tauri/src/boundary_probe.rs`：crate 方向 / 命令宏分布 / 统一入口）。
 //!
 //! 状态：已实现（统一入口 `invoke` + 壳命令 `app_info`/`window_ready` + 揭示三路
-//! 纯状态机 `reveal`，见各模块）。
+//! 纯状态机 `reveal` + 崩溃限次纯函数 `crash_guard`（接线延后，spec D3 退路 (a)），
+//! 见各模块）。
 
 mod app_info;
+mod crash_guard;
 mod invoke;
 mod reveal;
 mod window_ready;
 
 pub use app_info::app_info;
+pub use crash_guard::{should_reload, CRASH_RELOAD_LIMIT};
 pub use invoke::invoke;
 pub use reveal::{RevealPath, RevealSink, RevealState, REVEAL_ASSERT_MS, REVEAL_TIMEOUT_MS};
 pub use window_ready::{window_ready, RevealHub};
