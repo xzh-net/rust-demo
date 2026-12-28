@@ -392,6 +392,73 @@ fn disallowed_write_back_never_touches_workspace_under_open_gate() {
     );
 }
 
+// ===========================================================================
+// 图标资产登记探针（模块 2 Task 1，spec D6 / DoD「图标」）——占位源图、生成物、
+// 重生成脚本三者互相咬合的静态断言（B1 同款：只读文件系统，零运行时依赖）。
+//
+// 断言①：占位源图在位（`icon-source.svg`，1024×1024 双色几何占位，正式源图后续替换）；
+// 断言②：`tauri.conf.json` `bundle.icon` 数组非空，且逐项指向真实存在的
+//        `src-tauri/icons/` 生成物（登记与入库产物一致，防「登记了但没生成」）；
+// 断言③：`package.json` 含 `icon` 脚本且指向源图路径（`npm run icon` 一条命令可重生成）。
+// ===========================================================================
+
+/// 图标三件（源图 / bundle.icon 登记 / npm icon 脚本）一致性断言。
+/// 任一缺失或指向落空即判红——Task 7 DoD「图标」引用本断言。
+#[test]
+fn icon_artifacts_registered() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+
+    // 断言①：占位源图存在
+    let source = root.join("icon-source.svg");
+    assert!(
+        source.is_file(),
+        "缺占位源图 src-tauri/icon-source.svg（spec D6 路线 b：占位源图 + 脚本就位）"
+    );
+
+    // 断言②：bundle.icon 数组非空且逐项指向存在的 src-tauri/icons/ 文件
+    let conf_text =
+        std::fs::read_to_string(root.join("tauri.conf.json")).expect("读取 tauri.conf.json 失败");
+    let conf: serde_json::Value =
+        serde_json::from_str(&conf_text).expect("tauri.conf.json 不是合法 JSON");
+    let icons = conf
+        .pointer("/bundle/icon")
+        .and_then(serde_json::Value::as_array)
+        .unwrap_or_else(|| panic!("tauri.conf.json 缺 bundle.icon 数组（spec D6 登记缺失）"));
+    assert!(
+        !icons.is_empty(),
+        "tauri.conf.json bundle.icon 为空（spec D6：生成物入库后须登记）"
+    );
+    for entry in icons {
+        let rel = entry
+            .as_str()
+            .unwrap_or_else(|| panic!("bundle.icon 条目必须是字符串：{entry}"));
+        assert!(
+            rel.starts_with("icons/"),
+            "bundle.icon 条目必须指向 src-tauri/icons/ 下的生成物：{rel}"
+        );
+        assert!(
+            root.join(rel).is_file(),
+            "bundle.icon 登记的生成物不存在（登记与入库产物不一致）：{rel}"
+        );
+    }
+
+    // 断言③：package.json 含 icon 脚本且指向源图路径
+    let pkg_text =
+        std::fs::read_to_string(root.join("../package.json")).expect("读取 package.json 失败");
+    let pkg: serde_json::Value =
+        serde_json::from_str(&pkg_text).expect("package.json 不是合法 JSON");
+    let script = pkg
+        .pointer("/scripts/icon")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_else(|| {
+            panic!("package.json 缺 scripts.icon 脚本（spec D6：npm run icon 一条命令可重生成）")
+        });
+    assert!(
+        script.contains("icon-source.svg"),
+        "scripts.icon 未指向占位源图 src-tauri/icon-source.svg：{script}"
+    );
+}
+
 /// B4（T7-3，spec §3）：漂移测试跑完后其临时产物必须已清理——%TEMP% 零残留。
 /// 复用两个测试主体（唯一 tag/base：与并行的真实测试同 pid 不同 tag，互不干扰）自证。
 #[test]
