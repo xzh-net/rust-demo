@@ -9,4 +9,4 @@ mod error;
 mod payloads;
 
 pub use error::{new_trace_id, scrub, BackendCode, FrontendError, ShellError};
-pub use payloads::{AppInfo, PingResult, Platform};
+pub use payloads::{AppInfo, MaximizedState, PingResult, Platform, WindowOk};

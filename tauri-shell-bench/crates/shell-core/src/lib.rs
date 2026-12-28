@@ -10,10 +10,15 @@
 //! 双守护规则见 `docs/设计文档.md` T3（第一道 crate 依赖白名单 / 第二道探针测试），
 //! T10 竖井验收落地边界探针（`src-tauri/src/boundary_probe.rs`：crate 方向 / 命令宏分布 / 统一入口）。
 //!
-//! 状态：已实现（统一入口 `invoke` + 壳命令 `app_info`，见各模块）。
+//! 状态：已实现（统一入口 `invoke` + 壳命令 `app_info`/`window_ready` + 揭示三路
+//! 纯状态机 `reveal`，见各模块）。
 
 mod app_info;
 mod invoke;
+mod reveal;
+mod window_ready;
 
 pub use app_info::app_info;
 pub use invoke::invoke;
+pub use reveal::{RevealPath, RevealSink, RevealState, REVEAL_ASSERT_MS, REVEAL_TIMEOUT_MS};
+pub use window_ready::{window_ready, RevealHub};

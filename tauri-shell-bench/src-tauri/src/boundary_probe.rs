@@ -216,7 +216,7 @@ fn command_files() -> Vec<(PathBuf, String)> {
 
 /// 壳命令注册表（spec §2.4 归属表）：shell-core 只许壳命令，业务命令只在 src-tauri 加。
 /// 新增壳命令 = 过决议并更新本表（探针让「顺手加业务命令进 shell-core」过不了门）。
-const SHELL_COMMANDS: &[&str] = &["app_info"];
+const SHELL_COMMANDS: &[&str] = &["app_info", "window_ready"];
 
 /// contract 依赖 allowlist（Task 10 简报 Step 1 裁定）：serde/specta 族（含 dev-dep `serde_json`）。
 /// contract 是**契约单一事实源、零框架依赖**——本表之外任何依赖名一律红。

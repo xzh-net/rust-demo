@@ -8,6 +8,11 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	/** 应用信息（spec §3）。 */
 	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("app_info", undefined, options),
+	/**
+	 * 前端首帧就绪信号（spec D2 路径①）：触发揭示 Ready 路
+	 * （幂等汇聚——首路显示、余路 no-op；就绪信号本身恒「送达即成功」）。
+	 */
+	windowReady: (options?: InvokeOptions) => __TAURI_INVOKE<WindowOk>("window_ready", undefined, options),
 	/** 业务命令：统一入口 `invoke("demo", "demo_ping", ...)`，echo 归一化后按 fail 开关返回 `PingResult`。 */
 	demoPing: (echo: string | null, fail: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<PingResult>("demo_ping", { echo, fail }, options),
 };
@@ -74,6 +79,12 @@ export type PingResult = {
 
 /**  目标平台（serde → `"windows" | "macos" | "linux"`）。 */
 export type Platform = "windows" | "macos" | "linux";
+
+/**  就绪命令回执（JSON 键 = `ok`；spec D2 路径①，模块 2 Task 3；Task 5 复用面预留）。 */
+export type WindowOk = {
+	/**  就绪信号是否送达揭示枢纽（幂等汇聚：余路 no-op 亦为 true；枢纽未挂载 false）。 */
+	ok: boolean,
+};
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

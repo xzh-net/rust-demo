@@ -24,6 +24,18 @@ function App() {
       })
   }, [])
 
+  // 揭示就绪信号（spec D2 路径①）：挂载后 double-requestAnimationFrame 再发——
+  // 首帧绘制后才宣告就绪；错误只记不抛（10s 超时路 / 加载路兜底仍在）。
+  useEffect(() => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        commands.windowReady().catch((e: unknown) => {
+          console.error('windowReady 就绪信号发送失败（三路兜底继续生效）', e)
+        })
+      })
+    })
+  }, [])
+
   const runSmoke = () => {
     commands
       .demoPing(smokeArgs.echo, smokeArgs.fail)
