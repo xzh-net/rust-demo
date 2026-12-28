@@ -42,7 +42,7 @@
 - Consumes: spec §5 章节表（九章要点与来源层）、spec §2 反目标、设计给定的常见坑 8 条与占位 3 条
 - Produces: `docs/开发规范.md` 全文（Task 2 的验收对象）
 
-- [ ] **Step 1: 按 spec §5 写九章全文**（`docs/开发规范.md`，新建）
+- [x] **Step 1: 按 spec §5 写九章全文**（`docs/开发规范.md`，新建）
 
 每章内容决策（实现者据此写正文，措辞自定）：
 
@@ -56,16 +56,16 @@
 8. **常见坑（本仓实测，8 条）**：① 精确工具链安装走官方源（镜像源缺 rust-1.100.1 包，竖井 spec §8.1 实测）② GBK 控制台下 PowerShell 包装 cargo/rustc stderr 假报退出码——一律 `$LASTEXITCODE` 直读 ③ `Out-File`/管道文本编码坑（UTF-8 无 BOM 用 write 工具或 `[IO.File]::WriteAllText`）④ 仓内 LF + `core.autocrlf=true` 的 CRLF 警告为既有状态、提交内容按规范归一 ⑤ `REGENERATE_BINDINGS=1` 下漂移测试并发写回与 stat 竞态（写回者唯一 + 隔离目标断言）⑥ `bindings.ts` 对 `demo_ping` 的 `///` 文档逐字节敏感——改命令文档注释必查生成物 ⑦ 移动端/交叉编译不适用，但 `cargo` 双段 feature 合并行为需实测（T15/D 组逃生口先例）⑧ 测试与 `%TEMP%` 产物用 pid+nonce 唯一 tag，禁共享真实路径断言。
 9. **待回填条目**：三行占位——设置开发流程 → 模块 4 后回填；业务页面接入流程 → 模块 10 后回填；e2e 实操（tauri-driver）→ 模块期后回填。格式仿 README「尚未创建」标注。
 
-- [ ] **Step 2: 每章事实核对**（写完即核，命令实跑）
+- [x] **Step 2: 每章事实核对**（写完即核，命令实跑）
 
 Run（逐条，均在 `tauri-shell-bench` 下）：`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`npm test`、`npm run build`
 Expected: 全绿——文档引用的门禁命令与实仓行为一致；若某命令文档写法与实跑不符，以实跑修正文档。
 
-- [ ] **Step 3: 自查清单**（写后通读）
+- [x] **Step 3: 自查清单**（写后通读）
 
 Expected 输出（自查记录进报告）：① 九章齐全 ② 无任何段落描述未建模块为现状 ③ 零 Electron 语境词（`ipcMain`/`preload`/`asar`/`vite` 开发流等）④ 决议处均为编号引用 ⑤ 行数在 120–180。
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**（`eece541` + fix `3673307`）
 
 ```bash
 git add tauri-shell-bench/docs/开发规范.md
@@ -85,7 +85,7 @@ git commit -F <无BOM消息文件>   # docs(shell): 开发规范成文（T13 竖
 - Consumes: Task 1 的 `docs/开发规范.md` 与提交
 - Produces: 验收证据（报告）；通过后主会话派评审
 
-- [ ] **Step 1: 零痕迹 grep 自证（反目标②，红→修→绿）**
+- [x] **Step 1: 零痕迹 grep 自证（反目标②，红→修→绿）**——零命中（EXIT=1）
 
 Run（在仓根，模式逐个）：
 ```
@@ -94,17 +94,17 @@ grep -nE "electron-shell-bench|node-demo|xuzhihao|D:\\\\|http://|https://|上游
 Expected: **零命中**（退出码 1）。命中即为痕迹泄漏 → 回 Task 1 改写该处 → 重跑至零。
 （注意：模式是白名单式全禁——文档内不得有任何 URL、绝对路径与暗示性称谓。）
 
-- [ ] **Step 2: 门禁命令逐条实跑（Review Focus 4）**
+- [x] **Step 2: 门禁命令逐条实跑（Review Focus 4）**——8 项全绿；第 6 章命令块回改补 `cargo build --locked`（`286d21f`）
 
 Run: 全链 = `cargo fmt --check` → `cargo clippy --locked --all-targets -- -D warnings` → `cargo test --locked` → `cargo build --locked` → `npm run build` → `npm test` → `git status --porcelain`
 Expected: 全绿、porcelain 仅含未推的预期提交（收尾空）；文档第 6 章命令块与实跑逐字一致。
 
-- [ ] **Step 3: 结构核验（Review Focus 1/5）**
+- [x] **Step 3: 结构核验（Review Focus 1/5）**——121 行 / 恰 9 章 / 三占位在位
 
 Run: `wc -l tauri-shell-bench/docs/开发规范.md`；逐章标题 grep `^## `
 Expected: 行数 120–180；`## ` 标题恰 9 个；第 9 章含三条「待模块 N 后回填」占位。
 
-- [ ] **Step 4: 报告 + push**
+- [x] **Step 4: 报告 + push**——报告已写；push 网络故障重试上限用尽，按规则注明交回主会话（ahead 4，网络恢复即推）
 
 验收报告写 `D:\xuzhihao\rust-demo\.superpowers\sdd\2026-12-28-dev-standards\task-2-report.md`（含 Step 1-3 实际输出、行数、grep 命中记录）。
 Run: `git push origin main`（失败重试 ≤2 后注明交回主会话）
