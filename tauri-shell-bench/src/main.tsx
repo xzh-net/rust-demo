@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
+import { WindowControls, applyMaximizedReturn } from './components/WindowControls'
 import { commands } from './generated/bindings'
 import { normalizeError } from './lib/errors'
 import { describeAppInfo, describePingResult } from './lib/format'
@@ -12,6 +13,9 @@ function App() {
   const [appInfo, setAppInfo] = useState<string>('加载中…')
   const [ping, setPing] = useState<string>('')
   const [smoke, setSmoke] = useState<string>('')
+  // 最大化态（spec D5）：初值经 windowIsMaximized 同步，切换经 windowMaximize 返回值回填——
+  // 标题栏双击与最大化按钮共享本态（自家点击不陈旧，spec §2）。
+  const [maximized, setMaximized] = useState<boolean>(false)
 
   useEffect(() => {
     Promise.all([commands.appInfo(), commands.demoPing('hi', null)])
@@ -43,14 +47,64 @@ function App() {
       .catch((e: unknown) => setSmoke(JSON.stringify(normalizeError(e), null, 2)))
   }
 
+  // 最大化态初值同步（spec D4 window_is_maximized）：挂载即回读，失败只记不抛。
+  useEffect(() => {
+    commands
+      .windowIsMaximized()
+      .then((ret) => setMaximized((cur) => applyMaximizedReturn(cur, ret)))
+      .catch((e: unknown) => {
+        console.error('windowIsMaximized 初值同步失败', e)
+      })
+  }, [])
+
+  // 最大化切换（spec D5）：windowMaximize 返回值驱动纯函数回填——按钮与双击共用。
+  const toggleMaximize = useCallback(() => {
+    commands
+      .windowMaximize()
+      .then((ret) => setMaximized((cur) => applyMaximizedReturn(cur, ret)))
+      .catch((e: unknown) => {
+        console.error('windowMaximize 失败', e)
+      })
+  }, [])
+
+  // 标题栏拖拽（spec D5 / Q1 裁定）：仅主键（button===0）→ window_start_dragging；
+  // 不用 data-tauri-drag-region 属性（零 core:window ACL 前提）。失败只记不抛。
+  const startDragging = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    commands.windowStartDragging().catch((err: unknown) => {
+      console.error('windowStartDragging 失败', err)
+    })
+  }
+
   return (
-    <main>
-      <h1>Tauri Shell Bench</h1>
-      <pre>{appInfo}</pre>
-      <pre>{ping}</pre>
-      <button onClick={runSmoke}>冒烟：demoPing 故障注入</button>
-      <pre>{smoke}</pre>
-    </main>
+    <>
+      <div
+        data-testid="window-titlebar"
+        className="window-titlebar"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          height: 32,
+          minHeight: 32,
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+          cursor: 'default',
+          background: '#f3f3f3',
+        }}
+        onMouseDown={startDragging}
+        onDoubleClick={toggleMaximize}
+      >
+        <WindowControls maximized={maximized} onToggleMaximize={toggleMaximize} />
+      </div>
+      <main>
+        <h1>Tauri Shell Bench</h1>
+        <pre>{appInfo}</pre>
+        <pre>{ping}</pre>
+        <button onClick={runSmoke}>冒烟：demoPing 故障注入</button>
+        <pre>{smoke}</pre>
+      </main>
+    </>
   )
 }
 
