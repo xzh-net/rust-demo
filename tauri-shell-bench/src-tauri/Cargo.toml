@@ -20,3 +20,11 @@ tauri = { version = "2.13.1", features = ["test"] }
 tauri-build = { version = "2", features = [] }
 
 # 版本策略（spec §8.1 / S5 裁定）：tauri caret 声明 + Cargo.lock 精确锁定（CI --locked）；specta 系 = 精确 pin（T11）
+
+# 生产/开发判定（tauri build.rs：dev = !custom-protocol）：
+# 裸 `cargo build --release` 走 default → 生产版（嵌入 dist 静态产物）；
+# `npm run tauri dev` 由 CLI 自动 `--no-default-features` 并剔除本 feature → 开发版（devUrl）。
+# 缺本段时裸 cargo 构建会被判为 dev 版、烤入 localhost:5173（实测根因，勿删）。
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

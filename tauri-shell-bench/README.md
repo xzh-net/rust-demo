@@ -34,6 +34,7 @@ npm run build           # tsc --noEmit 类型检查 + vite 构建
 npm test                # vitest 前端单测 + 围栏探针
 cargo test --locked     # Rust 单测 + 探针族（边界/三方一致/漂移）
 cargo build --locked    # 生产编译面
+cargo build --release --locked  # 生产版 exe（嵌入 dist；dev/prod 判定见 Cargo.toml [features]）
 npm run icon            # 从 src-tauri/icon-source.svg 重新生成全套图标
 ```
 
