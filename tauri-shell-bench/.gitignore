@@ -18,3 +18,6 @@ playwright-report/
 # IDE
 .vscode/
 .idea/
+
+# 本地过程区（T18）：批次 spec/plan 不入库
+docs/superpowers/

@@ -64,9 +64,8 @@ tauri-shell-bench/
 ├── docs/
 │   ├── 设计文档.md            # ★ 总体设计与架构决策（T 系列冻结决议，当前版本见文档头行）
 │   ├── 开发规范.md            # ★ 工程规范（目录边界/命名/命令流程/测试门禁/Git/常见坑）
-│   └── superpowers/
-│       ├── specs/             # ★ 批次详细设计（竖井 / 加固批 / 模块 2，均已回填）
-│       └── plans/             # 实施计划（对应批次均已执行完毕）
+│   ├── 架构与移植指南.md      # 系统级规格汇编（T13；占位，待成文）
+│   └── 任务清单.md            # 批次未完成项台账（T18；占位，待成文）
 ├── crates/                    # 业务无关的可移植部分
 │   ├── contract/              # 契约层：载荷类型 / 错误出口（对应 electron-shell-bench 的 shared/）
 │   │   └── src/               #   lib.rs / error.rs / payloads.rs
@@ -109,7 +108,7 @@ tauri-shell-bench/
 | `preload.ts`（手写泛型桥） | `src/generated/`（代码生成） | 翻译问题的终极解：生成替代手写 |
 | `src/`（渲染端） | `src/`（前端） | UI 层 |
 | `e2e/` | `e2e/` | 端到端测试 |
-| `docs/` | `docs/` | 设计文档 / 批次 specs / 开发规范 |
+| `docs/` | `docs/` | 设计文档（含批次归档）/ 开发规范 / 任务清单 |
 
 ## 文档
 
@@ -117,11 +116,8 @@ tauri-shell-bench/
 |---|---|
 | [`docs/设计文档.md`](./docs/设计文档.md) | ★ 总体设计与架构决策（T 系列冻结决议；**当前版本见文档头行**，头行随修订记录同步——T16 规则） |
 | [`docs/开发规范.md`](./docs/开发规范.md) | ★ 工程规范——目录边界、命名、命令五步流程、测试与门禁、Git 与文档工作流、实测常见坑 |
-| [`docs/superpowers/specs/2026-12-23-vertical-slice-design.md`](./docs/superpowers/specs/2026-12-23-vertical-slice-design.md) | 竖井批次设计（已冻结并实施回填，横切地基 §2 在此） |
-| [`docs/superpowers/specs/2026-12-25-probe-hardening-design.md`](./docs/superpowers/specs/2026-12-25-probe-hardening-design.md) | 探针/测试加固批设计（v0.3，已实施回填） |
-| [`docs/superpowers/specs/2026-12-28-module2-window-design.md`](./docs/superpowers/specs/2026-12-28-module2-window-design.md) | 模块 2 窗口与揭示批次设计（v0.3，已实施回填） |
-| [`docs/superpowers/plans/`](./docs/superpowers/plans/) | 对应批次的实施计划（均已执行完毕，勾选与证据在各计划/spec 内） |
-| `docs/架构与移植指南.md` | T13 留项，由批次设计提炼；**尚未创建** |
+| `docs/架构与移植指南.md` | T13 留项，由批次设计提炼；**占位已建，待成文** |
+| `docs/任务清单.md` | 批次未完成项台账（T18）；**占位已建，待成文** |
 
 ## 许可
 

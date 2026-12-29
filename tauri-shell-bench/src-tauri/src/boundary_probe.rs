@@ -215,7 +215,7 @@ fn command_files() -> Vec<(PathBuf, String)> {
 // ===========================================================================
 
 /// 壳命令注册表（spec §2.4 归属表；本批 spec
-/// `docs/superpowers/specs/2026-12-28-module2-window-design.md` **D4 决议**落地登记面——
+/// `docs/设计文档.md`「批次归档（T18 迁入）」节（原模块 2 spec）**D4 决议**落地登记面——
 /// 注册表变更即该决议的登记）：shell-core 只许壳命令，业务命令只在 src-tauri 加。
 /// 新增壳命令 = 过决议并更新本表（探针让「顺手加业务命令进 shell-core」过不了门）。
 /// 模块 2 T5 终值 **7**（`app_info` + `window_ready` + 窗口域五件，裁定 L1）。
@@ -483,9 +483,9 @@ fn assert_window_shape_frameless(conf: &str) {
 }
 
 /// B2（T9-3，spec §3）特征段三方比对的**固定基准**：spec §2.2 归一化码表固定串——
-/// 冻结竖井 spec `docs/superpowers/specs/2026-12-23-vertical-slice-design.md` §2.2。
+/// 设计文档批次归档（原竖井 spec §2.2）：`docs/设计文档.md`「批次归档（T18 迁入）」节。
 /// markdown 装饰（`**`/反引号）包裹使「从文档逐字提取」不可靠，故按「常量名 → 固定串」表
-/// 逐字照抄，文档侧以**存在性**校验为第三条腿（三方 = errors.ts / acl_tests.rs / 冻结 spec）。
+/// 逐字照抄，文档侧以**存在性**校验为第三条腿（三方 = errors.ts / acl_tests.rs / 设计文档归档）。
 const SPEC_FEATURE_MARKERS: [(&str, &str); 3] = [
     ("ACL_MARKER", "Permissions associated with this command"),
     ("ACL_WINDOW_MARKER", "not allowed on window"),
@@ -551,7 +551,7 @@ fn assert_feature_markers_match(ts_src: &str, rust_src: &str, spec_src: &str) {
         );
         assert!(
             spec_src.contains(fixed),
-            "冻结 spec §2.2 缺固定串 {fixed:?}（{name} 的权威值）——三方比对的 spec 腿断裂"
+            "设计文档批次归档（原竖井 spec §2.2）缺固定串 {fixed:?}（{name} 的权威值）——三方比对的 spec 腿断裂"
         );
     }
 }
@@ -628,7 +628,7 @@ fn feature_markers_match_across_languages() {
     let root = workspace_root();
     let ts = read_text(&root.join("src/lib/errors.ts"));
     let rust = read_text(&root.join("src-tauri/src/acl_tests.rs"));
-    let spec = read_text(&root.join("docs/superpowers/specs/2026-12-23-vertical-slice-design.md"));
+    let spec = read_text(&root.join("docs/设计文档.md"));
     assert_feature_markers_match(&ts, &rust, &spec);
 
     // 篡改模拟（测试内存活，零仓内污染）：三方任一漂移都必须判红——自证比对非空转
