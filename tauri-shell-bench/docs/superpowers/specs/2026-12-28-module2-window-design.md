@@ -1,7 +1,7 @@
 # 批次设计 · 模块 2 窗口与揭示（2026-12-28）
 
-> 版本：v0.2（builder check 五问处置：Q1 拖拽全契约统一 / Q2 崩溃接线退路 / Q3 事件不进本批 / Q4 归壳层批准 / Q5 T(n+1) 记录模式）
-> 修订记录：v0.2（builder check 处置 + 作者三项裁定「按你的建议处理」2026-12-28）；v0.1（初稿）
+> 版本：v0.3（实施回填：§6 DoD 八项勾选 + 逐项证据 + 裁定 L1 注记）
+> 修订记录：v0.3（实施回填：DoD 八项逐项勾选与证据、裁定 L1 注记「`SHELL_COMMANDS` 注册表终值 7」，2026-12-29）；v0.2（builder check 处置 + 作者三项裁定「按你的建议处理」2026-12-28）；v0.1（初稿）
 > 状态：**已批准**（2026-12-28 作者「确认」→ 计划 → 执行）
 > 依据：设计文档 §6 模块清单行 254（模块 2）+ T2 P0 决议（无边框形态定死）+ T5（参照老项目语义重写、零代码复用）+ N4（模块 2 独立批次）+ §8 开放项「图标资源 → 模块 2 前定」+ T13 硬规则①（横切地基只引用不改写）
 > 作者前提（2026-12-28）：图标走路线 (b)——占位源图 + 脚本就位，正式源图后续替换
@@ -52,14 +52,14 @@
 
 ## 6. 验收标准（DoD）
 
-- [ ] 图标：`npm run icon` 一条命令可重生成全套；占位源图与生成物入库；`bundle.icon` 登记；源格式 spike 结论回填
-- [ ] 无边框：`decorations:false` 静态断言绿；自绘三按钮可用（最小化/最大化切换/关闭）；**自定义拖拽可拖动窗口、双击拖拽区触发最大化**；capability 零 `core:window` 条目（grep 自证）
-- [ ] 揭示：三路语义单测全绿（含加载失败仍显示、幂等、自愈断言）；常数与 D2 逐字一致
-- [ ] 崩溃限次：**纯计数函数语义单测绿（limit=1、clean-exit 不重载）**；spike 证据入报告；接线状态（延后/意外升级）按 D3 记录
-- [ ] 命令五件：contract/三件套/ACL/bindings 四处同步且探针全绿；`SHELL_COMMANDS` 注册表 = 5；ACL 负向断言覆盖新命令
-- [ ] 语义差异：D8 的 T(n+1) 条目起草完成（待作者验收时并入设计文档）
-- [ ] 全链门禁：fmt/clippy/`cargo test --locked`/`cargo build --locked`/npm build/npm test/porcelain 空；CI 双 job 绿
-- [ ] 文档回填：本 spec §6 勾选 + 修订行 + T16 头行同步；设计文档 §8 图标开放项**关闭注记**（勾选属验收记录，正文不改）；§7 模块验收 7 项逐项过检（验收人 = 项目负责人）
+- [x] 图标：`npm run icon` 一条命令可重生成全套；占位源图与生成物入库；`bundle.icon` 登记；源格式 spike 结论回填 —— **证据（T1 `2970192`）**：spike 实跑 `npx tauri icon` 支持 SVG 源（EXIT=0 全套产物，PNG 1024 退路未触发）；`npm run icon` 一条命令重生成 52 文件（两次重跑 `Get-FileHash` 逐文件一致）；`bundle.icon` 五项登记（`active` 仍 false）；探针 `icon_artifacts_registered` RED→GREEN（T1 报告 §2–3）
+- [x] 无边框：`decorations:false` 静态断言绿；自绘三按钮可用（最小化/最大化切换/关闭）；**自定义拖拽可拖动窗口、双击拖拽区触发最大化**；capability 零 `core:window` 条目（grep 自证） —— **证据（T2 `4338040` + T6 `ffb84f5` + fix `691247a`）**：`boundary_probe::window_shape_is_frameless` RED→GREEN（四字段断言 + 三例篡改自证）；`WindowControls.test.ts`：`maximized_state_flips_from_command_return`、`controls_render_smoke`（`npm test` 5 files/18 tests 绿）；`git grep "core:" -- src-tauri/capabilities/` 零命中（EXIT=1）；围栏 `probes.test.ts` 5 断言绿。**⚠ 拖拽/双击/观感的真机面 = R3 人工确认 5 项未执行，阻塞批次最终验收（T6 报告 §6，交项目负责人）**
+- [x] 揭示：三路语义单测全绿（含加载失败仍显示、幂等、自愈断言）；常数与 D2 逐字一致 —— **证据（T3 `957aa5c`）**：`reveal::reveal_tests::{first_of_three_paths_wins_and_others_noop`（6 排列全穷举）、`load_failure_still_reveals`、`self_heal_assert_schedules_once`}` 全绿；`REVEAL_TIMEOUT_MS=10_000`、`REVEAL_ASSERT_MS=1_000` 名与值逐字；三路接线（double-rAF 就绪命令 / setup 超时线程 / `on_page_load` Finished）+ 1s 自愈断言
+- [x] 崩溃限次：**纯计数函数语义单测绿（limit=1、clean-exit 不重载）**；spike 证据入报告；接线状态（延后/意外升级）按 D3 记录 —— **证据（T4 `229e6c5`）**：`crash_guard_tests::{non_clean_exit_under_limit_reloads, limit_one_blocks_second, clean_exit_never_reloads}` 绿；spike 三级 grep 输出与可用性裁定入 T4 报告 §1（Windows 无可用壳层崩溃事件）；接线状态 = **延后（D3 退路 (a)，未升级）**，差异已入设计文档 T17
+- [x] 命令五件：contract/三件套/ACL/bindings 四处同步且探针全绿；`SHELL_COMMANDS` 注册表 = 5；ACL 负向断言覆盖新命令 —— **证据（T5 `3f4c207` + fix `f192659`）**：build.rs/capability/collect 各 8 项、bindings +5 命令入口 + `MaximizedState` 类型入库（`bindings_match_generated_output` 绿）；探针 `three_way_manifest_consistency`（断言 3b 八命令三面扩面，真实红实证）、`command_macro_distribution_matches_table`、`command_bodies_route_through_unified_entry`、`crate_dependency_direction_holds` 绿；ACL 负向 `window_command_unauthorized_window_is_rejected` 绿。**裁定 L1**：`SHELL_COMMANDS` 注册表终值 **7** = `app_info` + `window_ready` + D4 五件（`window_minimize`/`window_maximize`/`window_close`/`window_is_maximized`/`window_start_dragging`）——本 DoD 与 spec D4 的「+5/=5」按 **D4 五命令**读，`window_ready` 属 T3 依 **R4** 授权的就绪类命令、不计入该 +5 面；登记面实读 7（`boundary_probe.rs:222`，注释已注明裁定 L1）
+- [x] 语义差异：D8 的 T(n+1) 条目起草完成（待作者验收时并入设计文档） —— **证据（T7）**：设计文档 **T17「模块 2 语义对照与差异台账」**起草完成并随本批收口提交追加入库（编号接现有最大 T16 顺延；四条差异 = 无 `ready-to-show` 等价物→三路自定义揭示、崩溃事件不可用→接线延后纯函数已交付、无 maximize 推送→外部最大化按钮陈旧已接受、导航钉死/外链白名单/CSP 注入等 `window.ts` 行为不在本批范围）
+- [x] 全链门禁：fmt/clippy/`cargo test --locked`/`cargo build --locked`/npm build/npm test/porcelain 空；CI 双 job 绿 —— **证据（T7 终验，workdir `tauri-shell-bench`，`$LASTEXITCODE` 直读）**：`cargo fmt --all -- --check`=0、`cargo clippy --locked --all-targets -- -D warnings`=0、`cargo test --locked`=0（**45 passed / 0 failed**：contract 8 + shell-core 11 + src-tauri 26）、`cargo build --locked`=0、`npm ci`=0、`npm run build`=0（tsc + vite 21 modules）、`npm test`=0（5 files / **18** tests）、`git status --porcelain`=空；**CI run #30（`691247a`，run id 52434715751，push 触发）= completed / success，双 job 全绿**：`licenses` success（02:39:15→02:40:13Z）、`windows (windows-latest)` success（02:39:11→02:44:10Z）
+- [x] 文档回填：本 spec §6 勾选 + 修订行 + T16 头行同步；设计文档 §8 图标开放项**关闭注记**（勾选属验收记录，正文不改）；§7 模块验收 7 项逐项过检（验收人 = 项目负责人） —— **证据（T7 提交）**：本 spec v0.3（八项勾选 + 修订记录加行 + 版本头同步 T16 规则）；设计文档四类改动 = ① §8 关闭注记（引 `2970192`）② 模块清单行 2 勾选与逐项证据（其余行零改动）③ T17 追加 ④ v0.11 修订行 + 头行同步（T16）；设计 §7 验收 checklist 自动化七项证据齐备，**最终验收人 = 项目负责人，R3 人工确认 5 项为阻塞项**
 
 ## 7. 风险与注释
 
