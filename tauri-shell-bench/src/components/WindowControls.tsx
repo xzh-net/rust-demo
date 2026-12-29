@@ -2,7 +2,7 @@ import type { MouseEvent as ReactMouseEvent } from 'react'
 import { commands, type MaximizedState } from '../generated/bindings'
 
 // 自绘窗口三按钮 + 最大化态纯函数（spec D5，模块 2 Task 6）。
-// 围栏红线：只经 generated 绑定消费窗口域命令——零 `@tauri-apps/api` 直连、
+// 围栏红线：不直连 Tauri 前端 API——只经生成绑定消费窗口域命令、
 // 零 `data-tauri-drag-region`（Q1 裁定：拖拽走 `window_start_dragging` 自家命令）。
 
 /**
