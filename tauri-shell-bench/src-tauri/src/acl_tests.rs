@@ -19,6 +19,9 @@
 //!    无共享全局状态，顺序与线程无关。
 //! #1b `fail_command_rejects_with_four_field_dto`——`demo_ping(fail:true)` 真实 reject 载荷
 //!     内层恰为四字段 DTO（B6：外层形态未实测，若为字符串先解析；内层断言不弱化）。
+//! ⑥（模块 2 T5，spec D4）`window_command_unauthorized_window_is_rejected`——窗口域壳命令
+//!     `window_is_maximized` 在未授权窗口 `other` 上被 ACL 拒绝（窗口形态特征 + 授权引用
+//!     `allow-window-is-maximized` 命中，且非 `Command not found` = 注册面完好）。
 
 use std::collections::BTreeSet;
 
@@ -256,5 +259,30 @@ fn fail_command_rejects_with_four_field_dto() {
     assert_eq!(
         obj["retryable"], false,
         "fail 故障注入 retryable 须为 false：{inner}"
+    );
+}
+
+/// 断言⑥（模块 2 T5，spec D4）：窗口域壳命令 `window_is_maximized` 的未授权拒绝——
+/// 未授权窗口 `other`（label 不在 capability `windows = ["main"]` 内）调用必须被 ACL 拒绝：
+/// **含** 窗口形态特征 `not allowed on window`、**含** 授权引用 `allow-window-is-maximized`
+/// （capability: default），且**不含** `Command not found`（= `collect_commands!` 已注册，
+/// 拒绝确来自 ACL 而非注册面断裂）。命令取只读的 `window_is_maximized`：即便 ACL 失守
+/// 也不会在 `other` 窗口上产生窗口操作副作用。
+#[test]
+fn window_command_unauthorized_window_is_rejected() {
+    let (app, _main) = app_with_main_window();
+    let other = other_window(&app);
+    let raw = reject_text(&other, "window_is_maximized", serde_json::json!({}));
+    assert!(
+        raw.contains("not allowed on window"),
+        "窗口命令拒绝串必须含窗口形态 ACL 特征（spec §2.2，模块 2 T5）：{raw}"
+    );
+    assert!(
+        raw.contains("allow-window-is-maximized"),
+        "窗口命令拒绝串必须含被拒命令的授权引用（capability: default, permission: allow-window-is-maximized）：{raw}"
+    );
+    assert!(
+        !raw.contains("Command not found"),
+        "窗口命令拒绝串不得含未注册特征（否则是 collect_commands! 断裂而非 ACL 拒绝）：{raw}"
     );
 }

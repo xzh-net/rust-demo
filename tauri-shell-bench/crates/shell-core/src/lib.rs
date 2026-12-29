@@ -18,10 +18,14 @@ mod app_info;
 mod crash_guard;
 mod invoke;
 mod reveal;
+mod window;
 mod window_ready;
 
 pub use app_info::app_info;
 pub use crash_guard::{should_reload, CRASH_RELOAD_LIMIT};
 pub use invoke::invoke;
 pub use reveal::{RevealPath, RevealSink, RevealState, REVEAL_ASSERT_MS, REVEAL_TIMEOUT_MS};
+pub use window::{
+    window_close, window_is_maximized, window_maximize, window_minimize, window_start_dragging,
+};
 pub use window_ready::{window_ready, RevealHub};

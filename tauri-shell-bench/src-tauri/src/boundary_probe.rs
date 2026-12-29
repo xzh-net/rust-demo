@@ -214,9 +214,20 @@ fn command_files() -> Vec<(PathBuf, String)> {
 // ① crate 方向探针（spec §4 #5）——contract ← shell-core ← src-tauri 单向。
 // ===========================================================================
 
-/// 壳命令注册表（spec §2.4 归属表）：shell-core 只许壳命令，业务命令只在 src-tauri 加。
+/// 壳命令注册表（spec §2.4 归属表；本批 spec
+/// `docs/superpowers/specs/2026-12-28-module2-window-design.md` **D4 决议**落地登记面——
+/// 注册表变更即该决议的登记）：shell-core 只许壳命令，业务命令只在 src-tauri 加。
 /// 新增壳命令 = 过决议并更新本表（探针让「顺手加业务命令进 shell-core」过不了门）。
-const SHELL_COMMANDS: &[&str] = &["app_info", "window_ready"];
+/// 模块 2 T5 终值 **7**（`app_info` + `window_ready` + 窗口域五件，裁定 L1）。
+const SHELL_COMMANDS: &[&str] = &[
+    "app_info",
+    "window_ready",
+    "window_minimize",
+    "window_maximize",
+    "window_close",
+    "window_is_maximized",
+    "window_start_dragging",
+];
 
 /// contract 依赖 allowlist（Task 10 简报 Step 1 裁定）：serde/specta 族（含 dev-dep `serde_json`）。
 /// contract 是**契约单一事实源、零框架依赖**——本表之外任何依赖名一律红。

@@ -13,6 +13,22 @@ export const commands = {
 	 * （幂等汇聚——首路显示、余路 no-op；就绪信号本身恒「送达即成功」）。
 	 */
 	windowReady: (options?: InvokeOptions) => __TAURI_INVOKE<WindowOk>("window_ready", undefined, options),
+	/** 最小化窗口（spec D4）：回执 `WindowOk`。 */
+	windowMinimize: (options?: InvokeOptions) => __TAURI_INVOKE<WindowOk>("window_minimize", undefined, options),
+	/**
+	 * 最大化切换（spec D4 toggle）：读当前最大化态并取反执行——未最大化则 `maximize`、
+	 * 已最大化则 `unmaximize`——回执切换后的 `MaximizedState`。
+	 */
+	windowMaximize: (options?: InvokeOptions) => __TAURI_INVOKE<MaximizedState>("window_maximize", undefined, options),
+	/** 关闭窗口（spec D4）：回执 `WindowOk`。 */
+	windowClose: (options?: InvokeOptions) => __TAURI_INVOKE<WindowOk>("window_close", undefined, options),
+	/** 查询最大化状态（spec D4）：回执 `MaximizedState`。 */
+	windowIsMaximized: (options?: InvokeOptions) => __TAURI_INVOKE<MaximizedState>("window_is_maximized", undefined, options),
+	/**
+	 * 启动窗口拖拽（spec D4 / D5：标题栏拖拽区走本命令，非 `data-tauri-drag-region`）：
+	 * 回执 `WindowOk`。
+	 */
+	windowStartDragging: (options?: InvokeOptions) => __TAURI_INVOKE<WindowOk>("window_start_dragging", undefined, options),
 	/** 业务命令：统一入口 `invoke("demo", "demo_ping", ...)`，echo 归一化后按 fail 开关返回 `PingResult`。 */
 	demoPing: (echo: string | null, fail: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<PingResult>("demo_ping", { echo, fail }, options),
 };
@@ -69,6 +85,11 @@ export type FrontendError = {
 	message: string,
 	traceId: string,
 	retryable: boolean,
+};
+
+/**  最大化状态载荷（JSON 键 = `maximized`；模块 2 Task 5 窗口域命令复用）。 */
+export type MaximizedState = {
+	maximized: boolean,
 };
 
 /**  ping 载荷（JSON 键 = `pong` / `receivedAt`）。 */

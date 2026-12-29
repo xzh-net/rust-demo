@@ -4,4 +4,13 @@
 identifier = "default"
 description = "竖井默认窗口能力"
 windows = ["main"]
-permissions = ["allow-app-info", "allow-demo-ping", "allow-window-ready"]
+permissions = [
+    "allow-app-info",
+    "allow-demo-ping",
+    "allow-window-ready",
+    "allow-window-minimize",
+    "allow-window-maximize",
+    "allow-window-close",
+    "allow-window-is-maximized",
+    "allow-window-start-dragging",
+]

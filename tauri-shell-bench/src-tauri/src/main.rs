@@ -25,14 +25,19 @@ use tauri::Manager;
 /// 保证「注册面」只有一份命令清单（三方一致性之③）。
 /// 竖井无事件，`mount_events` 按 spec 非目标省略（首个含事件批次再加）。
 ///
-/// `app_info`/`window_ready` 是冻结的泛型命令（`AppHandle<R: tauri::Runtime>`，
-/// 裁决见 Task 4）：`collect_commands!` 的类型收集侧把命令当值传入、无从推断 `R`
-/// （E0283），故按宏自带的泛型路径支持写 `::<R>`（宏对 handler/metadata 侧自动去泛型，
-/// 注册面与文档标准形状一致，语义不变）。
+/// `app_info`/`window_ready`/窗口域五件是冻结的泛型命令（`AppHandle<R: tauri::Runtime>` /
+/// `Window<R: tauri::Runtime>`，裁决见 Task 4/5）：`collect_commands!` 的类型收集侧把命令当值
+/// 传入、无从推断 `R`（E0283），故按宏自带的泛型路径支持写 `::<R>`（宏对 handler/metadata 侧
+/// 自动去泛型，注册面与文档标准形状一致，语义不变）。
 fn specta_builder<R: tauri::Runtime>() -> tauri_specta::Builder<R> {
     tauri_specta::Builder::<R>::new().commands(tauri_specta::collect_commands![
         shellbench_shell_core::app_info::<R>,
         shellbench_shell_core::window_ready::<R>,
+        shellbench_shell_core::window_minimize::<R>,
+        shellbench_shell_core::window_maximize::<R>,
+        shellbench_shell_core::window_close::<R>,
+        shellbench_shell_core::window_is_maximized::<R>,
+        shellbench_shell_core::window_start_dragging::<R>,
         commands::demo_ping
     ])
 }
