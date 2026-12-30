@@ -20,6 +20,7 @@ mod invoke;
 mod reveal;
 mod window;
 mod window_ready;
+mod window_state;
 
 pub use app_info::app_info;
 pub use crash_guard::{should_reload, CRASH_RELOAD_LIMIT};
@@ -29,3 +30,7 @@ pub use window::{
     window_close, window_is_maximized, window_maximize, window_minimize, window_start_dragging,
 };
 pub use window_ready::{window_ready, RevealHub};
+pub use window_state::{
+    fit_to_displays, sanitize, to_logical, to_physical, track, DisplayArea, RawFields, RawInput,
+    TrackOutcome, TrackState, WindowSample, WindowState,
+};
