@@ -11,12 +11,20 @@
 //! - [`track`]：last-normal 状态机——普通态事件记录还原 bounds，最大化态产出
 //!   「last-normal + maximized:true」，最小化守卫期间不捕获任何字段。
 //!
-//! I/O 层（`std::fs` + 注入时钟/调度；接线由后续任务承载）：
+//! I/O 层（`std::fs` + 注入时钟/调度）：
 //! - [`load_state`] / [`load_state_with`]：读三分支兜底——不存在静默、读/解析失败
 //!   记日志回落、越界字段经 [`sanitize`] 夹紧，再 [`fit_to_displays`] 防跑飞；
 //! - [`save_state`]：原子写（`create_new` 临时文件 + rename，失败清理不留垃圾）；
 //! - [`Debounce`]：`400ms` 防抖合并（滑动续期）、立即写、stop 取消——时钟与调度
 //!   注入，零真实 sleep（测试确定性）。
+//!
+//! 接线层（模块 3 Task 3，spec D6/D7）：
+//! - [`restore_then_reveal`]：启动编排严格 `load → apply → reveal`（Focus 1，
+//!   恢复发生在揭示三路之前，用户永不见窗口跳变）；
+//! - [`restore_state`] / [`sample_of`] / [`display_areas`]：tauri 窗口侧应用、
+//!   采样（最小化守卫先于坐标读取）与显示器工作区逻辑化；
+//! - [`track_window_state`]：事件订阅 → [`TrackEvent`] → [`TrackState`] 状态机 +
+//!   防抖/立即写双路径（`is_minimized()` 守卫全程生效，硬交接①载荷为空即跳过）。
 //!
 //! 常数逐字：下限 `960×640`、上限 `10_000`、坐标夹 `±20_000`、防抖 `400ms`、
 //! 读回落默认 `1280×800 / maximized:false`（回落值属 I/O 层 `default_state`）。
@@ -556,6 +564,348 @@ fn tmp_path(path: &Path) -> PathBuf {
         .unwrap_or_else(|| "window-state.json".into());
     name.push(format!(".{}-{nonce}.tmp", std::process::id()));
     path.with_file_name(name)
+}
+
+// ---------- 接线层（模块 3 Task 3，spec D6/D7） ----------
+
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// 落盘动作（注入 [`Debounce`]）：生产 = [`save_state`]；测试 = 记账 + 落盘。
+type Writer = Box<dyn FnMut(&WindowState) + Send>;
+
+/// 归一窗口事件（窗口事件 → 跟踪状态机的唯一输入形态；样本在事件到达时查询）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrackEvent {
+    /// `Resized`/`Moved`：防抖落盘的触发源；`is_maximized()` 相对变化 → 立即写
+    /// （spec D6 推导触发源——Tauri 无原生 maximize 事件）。
+    Bounds(WindowSample),
+    /// `CloseRequested`：**同步立即写**（先写后任何 `prevent_close`，为模块 6
+    /// 「关闭到托盘」留正确性，spec D6/R4）。
+    Close(WindowSample),
+}
+
+/// 接线层窗口能力（模块 3 Task 3 的最小依赖面；真机 = tauri 窗口，测试 = 假窗口）。
+///
+/// 与 `tauri::Window` 无关——本 trait 只为让跟踪接线可在零窗口环境下单测
+/// （mock 承载性见 `mock_runtime_window_carrier_probe`：mock 不投递窗口事件）。
+pub trait Window {
+    /// 订阅归一事件：实现负责原始事件 → [`TrackEvent`] 映射与样本查询时机
+    /// （tao 在最小化时照发 `Moved(-32000)`，故样本查询先问 `is_minimized()`，
+    /// 见 [`sample_of`] 的守卫）。
+    fn subscribe<F: Fn(TrackEvent) + Send + 'static>(&self, handler: F);
+}
+
+/// 跟踪句柄：显式 [`stop`](StopHandle::stop) 才停止跟踪。
+///
+/// **析构不停止**——订阅与到期唤醒独立存活（跟踪随窗口生命周期），
+/// 句柄可安全丢弃（`main.rs` setup 即如此）。
+pub struct StopHandle {
+    /// 核心弱引用环的强端之一（另一端 = 事件订阅闭包）。
+    core: Arc<Mutex<LiveTracker>>,
+}
+
+impl StopHandle {
+    /// 停止跟踪：取消 pending 唤醒（不落盘），此后事件与到期一律 no-op。
+    pub fn stop(&self) {
+        self.core
+            .lock()
+            .expect("window state tracker 互斥锁中毒")
+            .stop();
+    }
+}
+
+/// 生产时钟（单调毫秒、进程级原点——时钟读数与到期唤醒同源）。
+struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now_ms(&self) -> u64 {
+        static ORIGIN: OnceLock<Instant> = OnceLock::new();
+        ORIGIN.get_or_init(Instant::now).elapsed().as_millis() as u64
+    }
+}
+
+/// 生产调度（防抖到期唤醒）：每次 `arm` 起线程睡到 deadline，醒来锁核心做到期检查。
+///
+/// `cancel` 刻意 no-op——陈旧唤醒无害（[`Debounce::due`] 自带 deadline/pending
+/// 双守门，取消后唤醒恒 `false`），无需撤销线程；核心以 [`Weak`] 持有，
+/// 不构成引用环。
+struct WakeScheduler {
+    /// 核心弱引用（`arm` 时升级为强引用执行到期检查）。
+    core: Weak<Mutex<LiveTracker>>,
+}
+
+impl Scheduler for WakeScheduler {
+    fn arm(&mut self, deadline_ms: u64) {
+        let core = Weak::clone(&self.core);
+        thread::spawn(move || {
+            let clock = SystemClock;
+            // 睡到 deadline（循环防早醒；sleep 保证至少睡满剩余时长）
+            loop {
+                let now = clock.now_ms();
+                if now >= deadline_ms {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(deadline_ms - now));
+            }
+            if let Some(core) = core.upgrade() {
+                core.lock().expect("window state tracker 互斥锁中毒").due();
+            }
+        });
+    }
+
+    fn cancel(&mut self) {
+        // 陈旧唤醒无害（due 对已清/未到期 pending 恒 false）——不撤销线程
+    }
+}
+
+/// 跟踪核心（时钟/调度/落盘全部注入）：`TrackState` 状态机 + 防抖落盘的胶水。
+struct Tracker<C, S> {
+    /// last-normal 状态机记忆（种子 = 已应用的恢复状态）。
+    track: TrackState,
+    /// 400ms 防抖 + 立即写双路径。
+    debounce: Debounce<C, S, Writer>,
+    /// `stop()` 后置位：事件与到期一律 no-op。
+    stopped: bool,
+}
+
+/// 生产核心形态（`track_window_state` 用）。
+type LiveTracker = Tracker<SystemClock, WakeScheduler>;
+
+impl<C, S> Tracker<C, S>
+where
+    C: Clock,
+    S: Scheduler,
+{
+    /// 以「已应用的恢复状态」播种：`last_normal` = 恢复的 normal bounds、
+    /// `last_maximized` = 恢复的最大化标记——首个最大化事件据此产出与文件同值的
+    /// 载荷（否则降级写会把坐标冲掉），也把恢复态纳入 maximize 变化检测基线。
+    fn new(clock: C, scheduler: S, restored: &WindowState, writer: Writer) -> Self {
+        Self {
+            track: TrackState {
+                last_normal: Some(restored.clone()),
+                last_maximized: restored.maximized,
+            },
+            debounce: Debounce::new(clock, scheduler, writer),
+            stopped: false,
+        }
+    }
+
+    /// 单事件处理（全路径受 `is_minimized()` 守卫与 `stopped` 双控）：
+    ///
+    /// - `Bounds`：maximize **相对变化** → [`persist_now`](Debounce::persist_now)
+    ///   立即写（D6 推导触发源）；否则 → [`schedule`](Debounce::schedule) 400ms 防抖；
+    /// - `Close`：同步立即终态写（先写后任何 `prevent_close`）；
+    /// - 载荷 `None`（守卫期且无 last-normal）→ **跳过不写**（硬交接①：
+    ///   绝不拿垃圾数据写盘）。
+    fn on_event(&mut self, event: TrackEvent) {
+        if self.stopped {
+            return;
+        }
+        let sample = match &event {
+            TrackEvent::Bounds(sample) | TrackEvent::Close(sample) => sample,
+        };
+        let prev_maximized = self.track.last_maximized;
+        let outcome = track(&self.track, sample);
+        self.track = outcome.state;
+        if outcome.degraded {
+            eprintln!("shellbench:window:state no last-normal, degraded to current size");
+        }
+        let payload = match outcome.payload {
+            Some(payload) => payload,
+            None => return, // 守卫期无 last-normal：无可信载荷，跳过本次写
+        };
+        match event {
+            TrackEvent::Close(_) => {
+                // 同步立即写：取消 pending（防双写）后落终态
+                self.debounce.persist_now(&payload);
+            }
+            TrackEvent::Bounds(_) => {
+                if self.track.last_maximized != prev_maximized {
+                    self.debounce.persist_now(&payload); // maximize 相对变化 → 立即写
+                } else {
+                    self.debounce.schedule(&payload); // move/resize → 400ms 防抖
+                }
+            }
+        }
+    }
+
+    /// 到期检查（唤醒线程路径）：未到期/无 pending/已停止 → `false`。
+    fn due(&mut self) -> bool {
+        if self.stopped {
+            return false;
+        }
+        self.debounce.due()
+    }
+
+    /// 停止跟踪：取消 pending 唤醒（不落盘）并拒绝后续事件。
+    fn stop(&mut self) {
+        self.stopped = true;
+        self.debounce.stop();
+    }
+
+    /// 是否仍有 pending 唤醒（测试断言用）。
+    #[cfg(test)]
+    fn is_pending(&self) -> bool {
+        self.debounce.is_pending()
+    }
+}
+
+/// 启动编排（spec D6 接入点 / Focus 1）：`load` → `apply`（Logical 位置/尺寸 +
+/// `maximized` 则 `maximize()`）→ `reveal` **严格序**——揭示三路在恢复完成之后
+/// 才可能触发，用户永不见窗口跳变。返回已应用状态（供跟踪层播种 last-normal）。
+pub fn restore_then_reveal<L, A, R>(load: L, apply: A, reveal: R) -> WindowState
+where
+    L: FnOnce() -> WindowState,
+    A: FnOnce(&WindowState),
+    R: FnOnce(),
+{
+    let state = load();
+    apply(&state);
+    reveal();
+    state
+}
+
+/// 把恢复状态应用到窗口（spec D5：位置/尺寸走 **Logical** 坐标；`maximized` 则
+/// `maximize()`——顺序钉死在位置/尺寸之后，还原 bounds 才是 normal bounds）。
+///
+/// 任一调用失败只记日志不抛——启动绝不因窗口状态恢复而中断（读路径全兜底同口径）。
+pub fn restore_state<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>, state: &WindowState) {
+    if let (Some(x), Some(y)) = (state.x, state.y) {
+        if let Err(err) = window.set_position(tauri::LogicalPosition::new(x as f64, y as f64)) {
+            eprintln!("shellbench:window:state set_position failed: {err}");
+        }
+    }
+    if let Err(err) = window.set_size(tauri::LogicalSize::new(
+        state.width as f64,
+        state.height as f64,
+    )) {
+        eprintln!("shellbench:window:state set_size failed: {err}");
+    }
+    if state.maximized {
+        if let Err(err) = window.maximize() {
+            eprintln!("shellbench:window:state maximize failed: {err}");
+        }
+    }
+}
+
+/// 当前窗口样本（接线层查询：`is_minimized()` 先行，最小化期间**不读坐标**
+/// ——tao 照发 `Moved(-32000)`，占位字段由 [`track`] 守卫整体忽略）。
+///
+/// 读法与写法严格配对（S1 真机实测，防往返漂移）：位置读 **outer**（配
+/// `set_position` → tao `set_outer_position`，实测往返零损）、尺寸读 **inner**
+/// （配 `set_size` → tao `set_inner_size`；Windows 实测 inner≠outer——
+/// `decorations:false` 下仍有 18×9 物理像素框，读 outer 会每轮放大 ~1.1%）。
+///
+/// 任一查询失败（窗口销毁中等）→ `None` = 本事件整体跳过（不采信半份样本）。
+pub fn sample_of<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) -> Option<WindowSample> {
+    let minimized = window.is_minimized().ok()?;
+    let maximized = window.is_maximized().ok()?;
+    if minimized {
+        return Some(WindowSample {
+            bounds: WindowState {
+                x: None,
+                y: None,
+                width: 0,
+                height: 0,
+                maximized: false,
+            },
+            maximized,
+            minimized: true,
+        });
+    }
+    let scale = window.scale_factor().ok()?;
+    let position = window.outer_position().ok()?;
+    let size = window.inner_size().ok()?;
+    Some(WindowSample {
+        bounds: WindowState {
+            x: Some(to_logical(position.x as f64, scale).round() as i32),
+            y: Some(to_logical(position.y as f64, scale).round() as i32),
+            width: to_logical(size.width as f64, scale).round() as i32,
+            height: to_logical(size.height as f64, scale).round() as i32,
+            maximized,
+        },
+        maximized,
+        minimized: false,
+    })
+}
+
+/// 显示器工作区列表（物理 → 逻辑 DIP，spec D5：[`fit_to_displays`] 相交判定统一
+/// 在逻辑空间）。查询失败 → 记日志 + 空表（空表 = 有坐标一律丢弃，保守不跑飞）。
+pub fn display_areas<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) -> Vec<DisplayArea> {
+    match window.available_monitors() {
+        Ok(monitors) => monitors
+            .iter()
+            .map(|monitor| {
+                let work = monitor.work_area();
+                DisplayArea {
+                    x: work.position.x,
+                    y: work.position.y,
+                    width: work.size.width as i32,
+                    height: work.size.height as i32,
+                }
+                .to_logical(monitor.scale_factor())
+            })
+            .collect(),
+        Err(err) => {
+            eprintln!("shellbench:window:state monitors unavailable: {err}");
+            Vec::new()
+        }
+    }
+}
+
+/// 启动事件跟踪（spec D6 接线）：订阅窗口事件 → 锁核心驱动 [`Tracker`]——
+/// `Resized`/`Moved` 400ms 防抖、maximize 相对变化与 `CloseRequested` 立即写、
+/// `is_minimized()` 守卫全程生效。
+///
+/// - `restored`：已应用的恢复状态（播种 last-normal，防启动最大化首事件的降级写
+///   冲掉坐标）；
+/// - `path`：状态文件（应用配置目录 `window-state.json`）。
+pub fn track_window_state<W: Window>(window: W, restored: &WindowState, path: &Path) -> StopHandle {
+    let writer_path = path.to_path_buf();
+    let core = Arc::new_cyclic(|weak: &Weak<Mutex<LiveTracker>>| {
+        Mutex::new(Tracker::new(
+            SystemClock,
+            WakeScheduler { core: weak.clone() },
+            restored,
+            Box::new(move |state: &WindowState| {
+                if let Err(err) = save_state(&writer_path, state) {
+                    eprintln!("shellbench:window:state save failed: {err}");
+                }
+            }),
+        ))
+    });
+    let handler_core = Arc::clone(&core);
+    window.subscribe(move |event| {
+        handler_core
+            .lock()
+            .expect("window state tracker 互斥锁中毒")
+            .on_event(event);
+    });
+    StopHandle { core }
+}
+
+/// tauri 窗口即接线窗口：`Resized`/`Moved` → [`TrackEvent::Bounds`]、
+/// `CloseRequested` → [`TrackEvent::Close`]，样本在事件到达时经 [`sample_of`] 查询。
+impl<R: tauri::Runtime> Window for tauri::WebviewWindow<R> {
+    fn subscribe<F: Fn(TrackEvent) + Send + 'static>(&self, handler: F) {
+        let window = self.clone();
+        self.on_window_event(move |event| {
+            let tracked = match event {
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
+                    sample_of(&window).map(TrackEvent::Bounds)
+                }
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    sample_of(&window).map(TrackEvent::Close)
+                }
+                _ => None,
+            };
+            if let Some(tracked) = tracked {
+                handler(tracked);
+            }
+        });
+    }
 }
 
 #[cfg(test)]
@@ -1593,5 +1943,381 @@ mod window_state_tests {
             "读回必须等于守卫载荷"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---------- 接线层（模块 3 Task 3） ----------
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+
+    /// 假窗口 handler 形态（`type_complexity` 防线）：由测试代投事件。
+    type FakeHandler = Box<dyn Fn(TrackEvent) + Send>;
+
+    /// 假窗口（接线注入）：`subscribe` 注册的 handler 由测试代投——mock 不承载窗口
+    /// 事件（见 [`mock_runtime_window_carrier_probe`]），事件序列全由本假窗口供给。
+    #[derive(Clone, Default)]
+    struct FakeWindow {
+        /// 单槽 handler（接线只注册一次）。
+        handler: Arc<Mutex<Option<FakeHandler>>>,
+    }
+
+    impl Window for FakeWindow {
+        fn subscribe<F: Fn(TrackEvent) + Send + 'static>(&self, handler: F) {
+            *self.handler.lock().expect("假窗口 handler 锁中毒") = Some(Box::new(handler));
+        }
+    }
+
+    impl FakeWindow {
+        /// 代投一次事件（等价 tauri 向 listener 投递）。
+        fn fire(&self, event: TrackEvent) {
+            let guard = self.handler.lock().expect("假窗口 handler 锁中毒");
+            let handler = guard.as_ref().expect("handler 必须先经 subscribe 注册");
+            handler(event);
+        }
+    }
+
+    /// 接线顺序（Focus 1）：编排函数严格 `load → apply（position/size/maximize）→ reveal`；
+    /// reveal 回调执行时 apply 必已发生——恢复发生在揭示三路触发之前，用户永不见窗口跳变。
+    #[test]
+    fn state_applied_before_reveal_trigger() {
+        let order = Rc::new(RefCell::new(Vec::<&'static str>::new()));
+        let applied = Rc::new(RefCell::new(None::<WindowState>));
+        let loaded = WindowState {
+            x: Some(11),
+            y: Some(22),
+            width: 1_000,
+            height: 700,
+            maximized: true,
+        };
+
+        let order_load = Rc::clone(&order);
+        let loaded_inject = loaded.clone();
+        let order_apply = Rc::clone(&order);
+        let applied_inject = Rc::clone(&applied);
+        let order_reveal = Rc::clone(&order);
+        let applied_check = Rc::clone(&applied);
+        let loaded_check = loaded.clone();
+
+        let returned = restore_then_reveal(
+            move || {
+                order_load.borrow_mut().push("load");
+                loaded_inject
+            },
+            move |state: &WindowState| {
+                order_apply.borrow_mut().push("apply");
+                *applied_inject.borrow_mut() = Some(state.clone());
+            },
+            move || {
+                // reveal 触点（Focus 1 断言点）：此刻 apply 必已发生
+                assert_eq!(
+                    *applied_check.borrow(),
+                    Some(loaded_check.clone()),
+                    "reveal 触发时 apply 必须已发生（恢复先于揭示）"
+                );
+                order_reveal.borrow_mut().push("reveal");
+            },
+        );
+
+        assert_eq!(
+            *order.borrow(),
+            ["load", "apply", "reveal"],
+            "严格序必须 load → apply → reveal"
+        );
+        assert_eq!(returned, loaded, "编排必须返回已应用状态（跟踪层播种用）");
+    }
+
+    /// 事件跟踪全链（Focus 2/3/4 + 硬交接①）：以注入事件序列驱动 tracker——
+    /// Resized 连发 → 400ms 恰落一次；maximize 相对变化 → 立即写；minimized 期间
+    /// 载荷守卫（垃圾坐标绝不落盘）；CloseRequested → 同步立即终态写（取消 pending
+    /// 防双写）；守卫期且无 last-normal → 跳过不写。
+    #[test]
+    fn debounced_save_and_immediate_close_write_through_tracker() {
+        let dir = temp_state_dir("tracker");
+        let path = dir.join("window-state.json");
+        let tick = Rc::new(Cell::new(0u64));
+        let arms = Rc::new(RefCell::new(Vec::<u64>::new()));
+        let cancels = Rc::new(Cell::new(0u32));
+        let writes = Arc::new(Mutex::new(Vec::<WindowState>::new()));
+
+        let writer_path = path.clone();
+        let writer_writes = Arc::clone(&writes);
+        let mut tracker = Tracker::new(
+            FakeClock(Rc::clone(&tick)),
+            FakeScheduler {
+                arms: Rc::clone(&arms),
+                cancels: Rc::clone(&cancels),
+            },
+            &WindowState {
+                x: Some(100),
+                y: Some(50),
+                width: 1280,
+                height: 800,
+                maximized: false,
+            },
+            Box::new(move |state: &WindowState| {
+                writer_writes
+                    .lock()
+                    .expect("写账锁中毒")
+                    .push(state.clone());
+                save_state(&writer_path, state).expect("落盘必须成功");
+            }),
+        );
+
+        let normal = |x: i32| WindowSample {
+            bounds: WindowState {
+                x: Some(x),
+                y: Some(50),
+                width: 1280,
+                height: 800,
+                maximized: false,
+            },
+            maximized: false,
+            minimized: false,
+        };
+        let minimized_garbage = WindowSample {
+            bounds: WindowState {
+                x: Some(-32_000),
+                y: Some(-32_000),
+                width: 640,
+                height: 480,
+                maximized: false,
+            },
+            maximized: false,
+            minimized: true,
+        };
+
+        // 阶段① Resized 连发 → 滑动合并，末次事件 +400ms 恰落一次
+        for i in 0..10u64 {
+            tick.set(i * 10);
+            tracker.on_event(TrackEvent::Bounds(normal(100 + i as i32)));
+            assert!(!tracker.due(), "窗口内不得落盘：t={}", tick.get());
+        }
+        assert_eq!(arms.borrow().len(), 10, "每次事件必须重新登记唤醒");
+        assert_eq!(
+            *arms.borrow().last().expect("必须登记过唤醒"),
+            490,
+            "末次事件 t=90 的到期时刻必须 = 90+400"
+        );
+        tick.set(489);
+        assert!(!tracker.due(), "到期前不得落盘");
+        tick.set(490);
+        assert!(tracker.due(), "末次事件 +400ms 必须落盘");
+        {
+            let recorded = writes.lock().expect("写账锁中毒").clone();
+            assert_eq!(recorded.len(), 1, "连发必须只落一次");
+            assert_eq!(
+                (recorded[0].x, recorded[0].y),
+                (Some(109), Some(50)),
+                "载荷必须为末次事件 bounds"
+            );
+            assert!(!recorded[0].maximized, "普通态载荷必须 maximized=false");
+        }
+
+        // 阶段② maximize 相对变化 → 立即写（D6 推导触发源）
+        tick.set(500);
+        tracker.on_event(TrackEvent::Bounds(WindowSample {
+            bounds: WindowState {
+                x: None,
+                y: None,
+                width: 1920,
+                height: 1040,
+                maximized: true,
+            },
+            maximized: true,
+            minimized: false,
+        }));
+        {
+            let recorded = writes.lock().expect("写账锁中毒").clone();
+            assert_eq!(recorded.len(), 2, "maximize 相对变化必须立即写");
+            assert_eq!(
+                (recorded[1].x, recorded[1].y),
+                (Some(109), Some(50)),
+                "最大化载荷必须 = last-normal 坐标（normal bounds 自维护）"
+            );
+            assert!(recorded[1].maximized, "载荷必须 maximized=true");
+        }
+        tick.set(900);
+        assert!(!tracker.due(), "立即写后不得再出现落盘");
+        assert_eq!(writes.lock().expect("写账锁中毒").len(), 2, "不得双写");
+
+        // 阶段③ minimized 守卫：垃圾坐标整体忽略，载荷 = last-normal + 已知 maximize 态
+        tick.set(1000);
+        tracker.on_event(TrackEvent::Bounds(minimized_garbage.clone()));
+        assert!(tracker.is_pending(), "守卫载荷必须进入防抖（到期写路径）");
+
+        // 阶段④ CloseRequested → 同步立即终态写（取消 pending 防双写）
+        tick.set(1010);
+        tracker.on_event(TrackEvent::Close(minimized_garbage.clone()));
+        assert_eq!(cancels.get(), 1, "立即写必须取消 pending 唤醒");
+        {
+            let recorded = writes.lock().expect("写账锁中毒").clone();
+            assert_eq!(recorded.len(), 3, "Close 必须同步立即写（终态恰一次）");
+            let last = recorded.last().expect("必须有第三次写");
+            assert_eq!(
+                (last.x, last.y),
+                (Some(109), Some(50)),
+                "Close 载荷必须来自 last-normal，绝无垃圾坐标"
+            );
+            assert!(last.maximized, "Close 载荷必须带最后已知 maximize 态");
+        }
+        tick.set(2000);
+        assert!(!tracker.due(), "被取消的唤醒不得再落盘");
+        assert_eq!(
+            writes.lock().expect("写账锁中毒").len(),
+            3,
+            "不得出现第四次写"
+        );
+        let text = fs::read_to_string(&path).expect("落盘文件必须可读");
+        assert!(!text.contains("-32000"), "文件绝无垃圾坐标：{text}");
+
+        // 阶段⑤ 硬交接①：守卫期 + 无 last-normal → payload=None → 跳过不写
+        let fresh_path = dir.join("fresh.json");
+        let mut fresh = Tracker::new(
+            FakeClock(Rc::clone(&tick)),
+            FakeScheduler {
+                arms: Rc::new(RefCell::new(Vec::new())),
+                cancels: Rc::new(Cell::new(0)),
+            },
+            &WindowState {
+                x: None,
+                y: None,
+                width: 1280,
+                height: 800,
+                maximized: false,
+            },
+            Box::new({
+                let fresh_path = fresh_path.clone();
+                move |state: &WindowState| {
+                    save_state(&fresh_path, state).expect("落盘必须成功");
+                }
+            }),
+        );
+        fresh.track.last_normal = None; // 注入「无 last-normal」前提（种子后的防御路径）
+        fresh.on_event(TrackEvent::Close(minimized_garbage));
+        assert!(
+            !fresh_path.exists(),
+            "无 last-normal 的 Close 必须跳过不写（绝不拿垃圾数据写盘，硬交接①）"
+        );
+        assert!(!fresh.is_pending(), "跳过写不得留下 pending 唤醒");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 接线胶水（`track_window_state` 真函数路径）：假窗口 + 生产调度——Close 事件经
+    /// subscribe 注册的 handler 同步落盘；`stop()` 后事件一律 no-op。
+    #[test]
+    fn track_window_state_wires_window_events_to_disk() {
+        let dir = temp_state_dir("glue");
+        let path = dir.join("window-state.json");
+        let fake = FakeWindow::default();
+        let restored = WindowState {
+            x: Some(7),
+            y: Some(8),
+            width: 1280,
+            height: 800,
+            maximized: false,
+        };
+        let handle = track_window_state(fake.clone(), &restored, &path);
+
+        // Close 事件（同步立即写路径）经 subscribe 注册的 handler 落盘
+        fake.fire(TrackEvent::Close(WindowSample {
+            bounds: WindowState {
+                x: Some(300),
+                y: Some(400),
+                width: 1_000,
+                height: 700,
+                maximized: false,
+            },
+            maximized: false,
+            minimized: false,
+        }));
+        let first = fs::read_to_string(&path).expect("Close 必须同步落盘");
+        assert!(
+            first.contains("\"x\":300") && first.contains("\"y\":400"),
+            "落盘载荷必须来自事件样本：{first}"
+        );
+
+        // stop() 后事件一律 no-op
+        handle.stop();
+        fake.fire(TrackEvent::Close(WindowSample {
+            bounds: WindowState {
+                x: Some(999),
+                y: Some(999),
+                width: 960,
+                height: 640,
+                maximized: false,
+            },
+            maximized: false,
+            minimized: false,
+        }));
+        assert_eq!(
+            fs::read_to_string(&path).expect("文件必须仍在"),
+            first,
+            "stop 之后不得再落盘"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// mock 承载探测（spec R3 逃生口裁定器）：实测 `tauri::test` mock 窗口对
+    /// ①事件投递 ②set_position/set_size/maximize 生效观测 ③显示器列表 的承载性——
+    /// 不承载即回滚该层自动化、语义移交真机清单（结论入任务报告）。
+    #[test]
+    fn mock_runtime_window_carrier_probe() {
+        let app = mock_builder()
+            .build(mock_context(noop_assets()))
+            .expect("mock app 构建成功");
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("mock 窗口创建成功");
+
+        // 探测① 事件投递：注册 handler 后执行真机必发事件的操作
+        // （restore → set_position/set_size/maximize），观察是否有任何事件到达
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_inject = Arc::clone(&hits);
+        window.subscribe(move |_| {
+            hits_inject.fetch_add(1, Ordering::SeqCst);
+        });
+        restore_state(
+            &window,
+            &WindowState {
+                x: Some(100),
+                y: Some(100),
+                width: 1000,
+                height: 700,
+                maximized: true,
+            },
+        );
+        // 给潜在的异步投递留一个窗口（mock 无事件循环，实测恒 0）
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "mock 不投递窗口事件（实测）→ 事件语义移交真机清单（R3 逃生口）"
+        );
+
+        // 探测② set_position/set_size/maximize 生效观测：mock 恒 (0,0)/0/false
+        let sample = sample_of(&window).expect("mock 样本查询必须可用");
+        assert_eq!(
+            (sample.bounds.x, sample.bounds.y),
+            (Some(0), Some(0)),
+            "mock set_position 为 no-op（实测）→ 位置恢复不可在 mock 上验证"
+        );
+        assert_eq!(
+            (sample.bounds.width, sample.bounds.height),
+            (0, 0),
+            "mock outer_size 恒 0（实测）→ 尺寸恢复不可在 mock 上验证"
+        );
+        assert!(
+            !sample.maximized,
+            "mock maximize 为 no-op（实测）→ 最大化恢复不可在 mock 上验证"
+        );
+        assert!(!sample.minimized, "mock is_minimized 恒 false（实测）");
+
+        // 探测③ 显示器列表：mock 恒空 → fit_to_displays 防跑飞不可在 mock 上验证
+        assert!(
+            display_areas(&window).is_empty(),
+            "mock available_monitors 恒空（实测）→ 防跨屏判定移交真机清单"
+        );
     }
 }
