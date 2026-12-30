@@ -19,7 +19,7 @@ tauri = { version = "2.13.1", features = ["test"] }
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
-# 版本策略（spec §8.1 / S5 裁定）：tauri caret 声明 + Cargo.lock 精确锁定（CI --locked）；specta 系 = 精确 pin（T11）
+# 版本策略（spec §8.1 / S5 裁定）：tauri caret 声明 + Cargo.lock 精确锁定（本地一律 --locked）；specta 系 = 精确 pin（T11）
 
 # 生产/开发判定（tauri build.rs：dev = !custom-protocol）：
 # 裸 `cargo build --release` 走 default → 生产版（嵌入 dist 静态产物）；

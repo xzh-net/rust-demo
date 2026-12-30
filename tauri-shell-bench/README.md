@@ -57,7 +57,7 @@ git status --porcelain   # 必须为空
 tauri-shell-bench/
 ├── README.md                  # 本文件
 ├── Cargo.toml                 # cargo workspace 根（壳边界第一道守护在此声明）
-├── Cargo.lock                 # 依赖锁定（本地/CI 一律 `--locked`）
+├── Cargo.lock                 # 依赖锁定（本地一律 `--locked`）
 ├── rust-toolchain.toml        # 工具链锁定 1.100.1（含 rustfmt/clippy）
 ├── deny.toml                  # 许可证准入白名单 + MPL 逐 crate 例外（cargo-deny 守门，T9/T14/T15）
 ├── package.json               # 前端工具链（engines + packageManager 已锁）

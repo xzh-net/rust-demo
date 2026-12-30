@@ -29,7 +29,7 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// 读文本文件（断言消息带路径，便于 CI 定位）。
+/// 读文本文件（断言消息带路径，便于定位）。
 fn read_text(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("读取 {} 失败：{e}", path.display()))
 }
