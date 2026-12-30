@@ -1,6 +1,6 @@
-//! 窗口状态持久化纯函数核心（模块 3 Task 1）。
+//! 窗口状态持久化（模块 3 Task 1 纯函数核心 + Task 2 I/O 层）。
 //!
-//! 四块纯逻辑，全部零 tauri 依赖、纯数据进出（I/O 与接线由后续任务承载）：
+//! 纯函数核心（零 tauri 依赖、纯数据进出）：
 //! - [`sanitize`]：磁盘侧任意输入 → 合法 [`WindowState`]——字段级降级，
 //!   宽高夹 `[960×640 .. 10_000]`、坐标夹 `±20_000`、`maximized` 严格 `true`、
 //!   缺坐标省略（交系统定位）；绝不 panic、绝不整体抛错。
@@ -11,8 +11,15 @@
 //! - [`track`]：last-normal 状态机——普通态事件记录还原 bounds，最大化态产出
 //!   「last-normal + maximized:true」，最小化守卫期间不捕获任何字段。
 //!
-//! 常数逐字：下限 `960×640`、上限 `10_000`、坐标夹 `±20_000`
-//! （`400ms` 防抖属 I/O 层调度，不在本层）。
+//! I/O 层（`std::fs` + 注入时钟/调度；接线由后续任务承载）：
+//! - [`load_state`] / [`load_state_with`]：读三分支兜底——不存在静默、读/解析失败
+//!   记日志回落、越界字段经 [`sanitize`] 夹紧，再 [`fit_to_displays`] 防跑飞；
+//! - [`save_state`]：原子写（`create_new` 临时文件 + rename，失败清理不留垃圾）；
+//! - [`Debounce`]：`400ms` 防抖合并（滑动续期）、立即写、stop 取消——时钟与调度
+//!   注入，零真实 sleep（测试确定性）。
+//!
+//! 常数逐字：下限 `960×640`、上限 `10_000`、坐标夹 `±20_000`、防抖 `400ms`、
+//! 读回落默认 `1280×800 / maximized:false`（回落值属 I/O 层 `default_state`）。
 
 /// 宽度下限（逐字：`960`）。
 const MIN_WIDTH: i32 = 960;
@@ -301,6 +308,254 @@ pub fn track(state: &TrackState, sample: &WindowSample) -> TrackOutcome {
             degraded: false,
         }
     }
+}
+
+// ---------- I/O 层（模块 3 Task 2） ----------
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// 防抖窗口（逐字 `400` ms）：move/resize 合并落盘的间隔。
+pub const SAVE_DEBOUNCE_MS: u64 = 400;
+
+/// 注入时钟：单调毫秒读数。
+///
+/// 生产注入真实时钟、测试注入假时钟——防抖全程零真实 sleep（测试确定性）。
+pub trait Clock {
+    /// 当前时刻（毫秒，单调）。
+    fn now_ms(&self) -> u64;
+}
+
+/// 注入调度：到期唤醒的登记与撤销。
+///
+/// 生产注入真实定时器（唤醒后调用 [`Debounce::due`]），测试注入记录型假调度。
+pub trait Scheduler {
+    /// 登记 `deadline_ms` 的到期唤醒（重复登记 = 滑动续期，覆盖前值）。
+    fn arm(&mut self, deadline_ms: u64);
+    /// 撤销当前登记的到期唤醒。
+    fn cancel(&mut self);
+}
+
+/// pending 唤醒：到期时刻与合并载荷同生共死（结构保证不变式，调用方见不到半态）。
+struct Pending {
+    /// 落盘时刻（注入时钟域）。
+    deadline: u64,
+    /// 合并期间不断更新的最新载荷。
+    payload: WindowState,
+}
+
+/// 400ms 防抖落盘结构（时序只此一家，落盘动作经 writer 注入）：
+///
+/// - [`schedule`](Debounce::schedule)（move/resize）：滑动续期合并——连发只在
+///   末次事件 `+400ms` 落一次；
+/// - [`due`](Debounce::due)：到期唤醒 → 落最近一次载荷（一次即清，不重复）；
+/// - [`persist_now`](Debounce::persist_now)（maximize 变化 / CloseRequested）：
+///   先取消 pending（防双写）再同步落终态；
+/// - [`stop`](Debounce::stop)：停止跟踪 → 取消 pending（不落盘）。
+pub struct Debounce<C, S, W> {
+    clock: C,
+    scheduler: S,
+    writer: W,
+    pending: Option<Pending>,
+}
+
+impl<C, S, W> Debounce<C, S, W>
+where
+    C: Clock,
+    S: Scheduler,
+    W: FnMut(&WindowState),
+{
+    /// 注入时钟、调度与落盘动作。
+    pub fn new(clock: C, scheduler: S, writer: W) -> Self {
+        Self {
+            clock,
+            scheduler,
+            writer,
+            pending: None,
+        }
+    }
+
+    /// 事件到达：更新载荷并把唤醒续期到 `now + 400ms`（滑动合并）。
+    pub fn schedule(&mut self, payload: &WindowState) {
+        let deadline = self.clock.now_ms() + SAVE_DEBOUNCE_MS;
+        self.pending = Some(Pending {
+            deadline,
+            payload: payload.clone(),
+        });
+        self.scheduler.arm(deadline);
+    }
+
+    /// 到期检查（唤醒路径调用）：已到 `deadline` → 落盘载荷并清 pending，返回 `true`；
+    /// 未到期或无 pending → `false`，不落盘。
+    pub fn due(&mut self) -> bool {
+        let now = self.clock.now_ms();
+        match self.pending.take() {
+            Some(pending) if now >= pending.deadline => {
+                (self.writer)(&pending.payload);
+                true
+            }
+            other => {
+                self.pending = other;
+                false
+            }
+        }
+    }
+
+    /// 立即写路径：先取消 pending 唤醒（防双写），再同步落 `payload`（终态）。
+    /// 返回是否有 pending 被取消。
+    pub fn persist_now(&mut self, payload: &WindowState) -> bool {
+        let had_pending = self.cancel_pending();
+        (self.writer)(payload);
+        had_pending
+    }
+
+    /// 停止跟踪：取消 pending 唤醒、不落盘。返回是否有 pending 被取消。
+    pub fn stop(&mut self) -> bool {
+        self.cancel_pending()
+    }
+
+    /// 是否仍有 pending 唤醒（诊断/断言用）。
+    pub fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// 结构内共用：撤销 pending（有 pending 才登记撤销）。
+    fn cancel_pending(&mut self) -> bool {
+        let had_pending = self.pending.take().is_some();
+        if had_pending {
+            self.scheduler.cancel();
+        }
+        had_pending
+    }
+}
+
+/// 读回落默认（逐字 `1280×800` / `maximized:false`，无坐标 = 交系统定位）：
+/// 读路径三分支兜底的统一回落值，与 conf 初始窗口对齐。
+fn default_state() -> WindowState {
+    WindowState {
+        x: None,
+        y: None,
+        width: 1280,
+        height: 800,
+        maximized: false,
+    }
+}
+
+/// JSON 值 → [`RawInput`]（解析边界映射，判定逻辑一律由 [`sanitize`] 承载）。
+///
+/// 六形态一一对应；对象逐字段抽取——数值经 `as_f64`（非数值/缺失 → `None`，
+/// 与字段层「缺失 ≡ 非数值」结局等价），`maximized` 归一为 `as_bool`
+/// （非布尔 → `None`，严格 `true` 语义在 [`sanitize`]）。
+fn json_to_raw(value: &serde_json::Value) -> RawInput {
+    use serde_json::Value;
+    match value {
+        Value::Null => RawInput::Null,
+        Value::Bool(_) => RawInput::Bool,
+        Value::Number(_) => RawInput::Number,
+        Value::String(_) => RawInput::Str,
+        Value::Array(_) => RawInput::Array,
+        Value::Object(map) => RawInput::Object(RawFields {
+            x: map.get("x").and_then(Value::as_f64),
+            y: map.get("y").and_then(Value::as_f64),
+            width: map.get("width").and_then(Value::as_f64),
+            height: map.get("height").and_then(Value::as_f64),
+            maximized: map.get("maximized").and_then(Value::as_bool),
+        }),
+    }
+}
+
+/// 读兜底三分支（D4⑥）：不存在 → 静默默认；读/解析失败 → 记日志回落默认；
+/// 合法输入 → [`sanitize`] 字段级夹紧 → [`fit_to_displays`] 防跑飞。
+///
+/// 日志出口见 [`load_state_with`]（本函数用默认 `eprintln` 出口）。
+pub fn load_state(path: &Path, displays: &[DisplayArea]) -> WindowState {
+    load_state_with(path, displays, &mut |msg: &str| {
+        eprintln!("shellbench:window:state {msg}");
+    })
+}
+
+/// [`load_state`] 的可注入日志形态（`warn` = 日志位/回调，测试据此观测；`msg` 为失败原因）。
+///
+/// 分支口径：`NotFound`（含父目录缺失）**静默**；其余读失败与 JSON 解析失败**记日志**；
+/// 解析成功但整体非对象 = 合法输入（[`RawInput`] 形态回落），不记日志。
+pub fn load_state_with(
+    path: &Path,
+    displays: &[DisplayArea],
+    warn: &mut dyn FnMut(&str),
+) -> WindowState {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return default_state(),
+        Err(err) => {
+            warn(&format!("state read failed, fallback to default: {err}"));
+            return default_state();
+        }
+    };
+    let value: serde_json::Value = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(err) => {
+            warn(&format!("state parse failed, fallback to default: {err}"));
+            return default_state();
+        }
+    };
+    fit_to_displays(&sanitize(&json_to_raw(&value), &default_state()), displays)
+}
+
+/// 原子落盘（D4⑤）：`create_new` 临时文件（pid+nonce 唯一名）+ `rename` 覆盖——
+/// 读者只见完整旧文件或完整新文件；失败清理临时文件（不留垃圾）。
+///
+/// 父目录不存在则创建；坐标缺省省略字段（D4①）。
+pub fn save_state(path: &Path, state: &WindowState) -> io::Result<()> {
+    if let Some(dir) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(dir)?;
+    }
+    let payload = state_to_json(state).to_string();
+    let tmp = tmp_path(path);
+    let result = (|| {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        file.write_all(payload.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// 状态 → JSON 对象（字段 `x?/y?/width/height/maximized`，坐标缺省省略字段）。
+fn state_to_json(state: &WindowState) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    if let Some(x) = state.x {
+        map.insert("x".into(), serde_json::Value::from(x));
+    }
+    if let Some(y) = state.y {
+        map.insert("y".into(), serde_json::Value::from(y));
+    }
+    map.insert("width".into(), serde_json::Value::from(state.width));
+    map.insert("height".into(), serde_json::Value::from(state.height));
+    map.insert("maximized".into(), serde_json::Value::from(state.maximized));
+    serde_json::Value::Object(map)
+}
+
+/// 临时文件路径：同目录 + `.{文件名}.{pid}-{nonce}.tmp`（pid+nonce 防冲突）。
+fn tmp_path(path: &Path) -> PathBuf {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let mut name = path
+        .file_name()
+        .map(|name| name.to_os_string())
+        .unwrap_or_else(|| "window-state.json".into());
+    name.push(format!(".{}-{nonce}.tmp", std::process::id()));
+    path.with_file_name(name)
 }
 
 #[cfg(test)]
@@ -782,5 +1037,561 @@ mod window_state_tests {
             "无 last-normal 时守卫不得产出载荷（不读垃圾坐标）"
         );
         assert!(!out5.degraded, "守卫跳过不等于降级");
+    }
+
+    // ---------- I/O 层（模块 3 Task 2） ----------
+
+    use std::cell::{Cell, RefCell};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::rc::Rc;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// 假时钟（注入 [`Clock`]）：测试直接推进，零真实 sleep。
+    struct FakeClock(Rc<Cell<u64>>);
+
+    impl Clock for FakeClock {
+        fn now_ms(&self) -> u64 {
+            self.0.get()
+        }
+    }
+
+    /// 假调度（注入 [`Scheduler`]）：只记录登记与撤销，永不自发触发。
+    struct FakeScheduler {
+        /// 登记过的到期时刻（滑动续期 = 多次登记）。
+        arms: Rc<RefCell<Vec<u64>>>,
+        /// 撤销次数。
+        cancels: Rc<Cell<u32>>,
+    }
+
+    impl Scheduler for FakeScheduler {
+        fn arm(&mut self, deadline_ms: u64) {
+            self.arms.borrow_mut().push(deadline_ms);
+        }
+
+        fn cancel(&mut self) {
+            self.cancels.set(self.cancels.get() + 1);
+        }
+    }
+
+    /// 防抖 + 记账 writer 的测试台类型（记账 = `(落盘时刻, 载荷)`）。
+    type TestDebounce = Debounce<FakeClock, FakeScheduler, Box<dyn FnMut(&WindowState)>>;
+
+    /// 防抖测试台：外部可推进时钟、读登记与落账（落账 = `(落盘时刻, 载荷)`）。
+    struct Harness {
+        /// 共享假时钟（推进即注入）。
+        tick: Rc<Cell<u64>>,
+        /// 登记过的到期时刻。
+        arms: Rc<RefCell<Vec<u64>>>,
+        /// 撤销次数。
+        cancels: Rc<Cell<u32>>,
+        /// 落账。
+        writes: Rc<RefCell<Vec<(u64, WindowState)>>>,
+        /// 被测防抖。
+        debounce: TestDebounce,
+    }
+
+    /// 构造注入假时钟/假调度/记账 writer 的防抖。
+    fn harness() -> Harness {
+        let tick = Rc::new(Cell::new(0u64));
+        let arms = Rc::new(RefCell::new(Vec::new()));
+        let cancels = Rc::new(Cell::new(0u32));
+        let writes: Rc<RefCell<Vec<(u64, WindowState)>>> = Rc::new(RefCell::new(Vec::new()));
+        let writer_tick = tick.clone();
+        let writer_writes = writes.clone();
+        let writer: Box<dyn FnMut(&WindowState)> = Box::new(move |state: &WindowState| {
+            writer_writes
+                .borrow_mut()
+                .push((writer_tick.get(), state.clone()));
+        });
+        let debounce = Debounce::new(
+            FakeClock(tick.clone()),
+            FakeScheduler {
+                arms: arms.clone(),
+                cancels: cancels.clone(),
+            },
+            writer,
+        );
+        Harness {
+            tick,
+            arms,
+            cancels,
+            writes,
+            debounce,
+        }
+    }
+
+    /// pid + 纳秒 nonce 唯一的测试临时目录（防并行冲突，沿仓内探针先例）。
+    fn temp_state_dir(tag: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "shellbench-window-state-{tag}-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("临时目录必须创建成功");
+        dir
+    }
+
+    /// 目录条目名（升序）——断言原子写后无临时残留。
+    fn dir_entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .expect("目录必须可读")
+            .map(|entry| {
+                entry
+                    .expect("目录项必须可读")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// 读兜底分支①：文件不存在 → 默认 `1280×800 / maximized:false`，静默零日志零 panic。
+    #[test]
+    fn load_missing_file_returns_default_silent() {
+        let dir = temp_state_dir("missing");
+        let path = dir.join("window-state.json"); // 从未创建
+        let expected = WindowState {
+            x: None,
+            y: None,
+            width: 1280,
+            height: 800,
+            maximized: false,
+        };
+
+        let mut warns = 0usize;
+        let state = load_state_with(&path, &[], &mut |_: &str| warns += 1);
+        assert_eq!(
+            state, expected,
+            "缺失文件必须回落默认 1280×800/maximized:false"
+        );
+        assert_eq!(warns, 0, "文件不存在必须静默（不记日志）");
+
+        // 父目录不存在同属 NotFound：同样静默回落
+        let absent = dir.join("no-such-dir").join("window-state.json");
+        let state = load_state_with(&absent, &[], &mut |_: &str| warns += 1);
+        assert_eq!(state, expected, "父目录缺失必须同默认静默");
+        assert_eq!(warns, 0, "NotFound 全路径静默");
+
+        // 默认包装（无回调出口）同语义
+        assert_eq!(
+            load_state(&path, &[]),
+            expected,
+            "默认包装必须返回同一默认值"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 读兜底分支②：坏 JSON → 回落默认且记日志（回调可观测）；
+    /// 合法但整体非对象 → 整体回落默认且静默（解析成功不算读失败）。
+    #[test]
+    fn load_corrupt_json_falls_back_with_default() {
+        let dir = temp_state_dir("corrupt");
+        let path = dir.join("window-state.json");
+        let expected = WindowState {
+            x: None,
+            y: None,
+            width: 1280,
+            height: 800,
+            maximized: false,
+        };
+
+        fs::write(&path, b"{not json at all").expect("垃圾字节必须写入");
+        let mut warns: Vec<String> = Vec::new();
+        let state = load_state_with(&path, &[], &mut |msg: &str| warns.push(msg.to_string()));
+        assert_eq!(state, expected, "坏 JSON 必须回落默认");
+        assert_eq!(warns.len(), 1, "坏 JSON 必须记日志（可观测）");
+        assert!(
+            warns[0].contains("parse"),
+            "日志位必须指出解析失败：{}",
+            warns[0]
+        );
+
+        // 空文件（非 JSON）同坏 JSON 分支
+        fs::write(&path, b"").expect("空文件必须写入");
+        warns.clear();
+        let state = load_state_with(&path, &[], &mut |msg: &str| warns.push(msg.to_string()));
+        assert_eq!(state, expected, "空文件必须回落默认");
+        assert_eq!(warns.len(), 1, "空文件必须记日志");
+
+        // 合法 JSON 但整体非对象（null/布尔/数值/字符串/数组）→ 整体回落默认且静默
+        for text in [
+            b"null".as_slice(),
+            b"true".as_slice(),
+            b"42".as_slice(),
+            b"\"str\"".as_slice(),
+            b"[1,2,3]".as_slice(),
+        ] {
+            fs::write(&path, text).expect("合法非对象 JSON 必须写入");
+            warns.clear();
+            let state = load_state_with(&path, &[], &mut |msg: &str| warns.push(msg.to_string()));
+            assert_eq!(
+                state,
+                expected,
+                "非对象 JSON 必须整体回落默认：{}",
+                String::from_utf8_lossy(text)
+            );
+            assert!(
+                warns.is_empty(),
+                "解析成功的非对象不记日志：{}",
+                String::from_utf8_lossy(text)
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 读兜底分支③：超界/负值/非数值字段 → 夹紧到 D4 区间（夹后可见则坐标保留）。
+    #[test]
+    fn load_out_of_bounds_fields_clamped() {
+        let dir = temp_state_dir("bounds");
+        let path = dir.join("window-state.json");
+        // 覆盖夹紧后矩形 (20000,-20000,960,10000) 的工作区（保证夹紧结果不被防跨屏丢弃）
+        let displays = [DisplayArea {
+            x: -25_000,
+            y: -25_000,
+            width: 60_000,
+            height: 60_000,
+        }];
+
+        fs::write(
+            &path,
+            br#"{"x":30000,"y":-40000,"width":500,"height":99999,"maximized":"yes"}"#,
+        )
+        .expect("越界文件必须写入");
+        let mut warns = 0usize;
+        let state = load_state_with(&path, &displays, &mut |_: &str| warns += 1);
+        assert_eq!(
+            (state.x, state.y),
+            (Some(20_000), Some(-20_000)),
+            "坐标必须夹到 ±20_000"
+        );
+        assert_eq!(state.width, 960, "低于下限的宽度必须夹到 960");
+        assert_eq!(state.height, 10_000, "超上限的高度必须夹到 10_000");
+        assert!(!state.maximized, "非布尔 maximized 必须归一为 false");
+        assert_eq!(warns, 0, "读取成功只夹紧、不记日志");
+
+        // 负宽 + 低于下限的高 → 双下限；缺坐标 → 省略
+        fs::write(&path, br#"{"width":-10,"height":100}"#).expect("负值文件必须写入");
+        let state = load_state_with(&path, &[], &mut |_: &str| warns += 1);
+        assert_eq!(
+            (state.width, state.height),
+            (960, 640),
+            "负宽/低高必须夹到下限 960×640"
+        );
+        assert_eq!((state.x, state.y), (None, None), "缺坐标必须省略");
+        assert_eq!(warns, 0, "夹紧路径零日志");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 原子写 + 往返（D4⑤）：`create_new` 临时文件 + rename；读后目录仅目标文件（无 tmp 残留）；
+    /// 坐标缺省省略字段；覆盖写可用；读回逐字段相等。
+    #[test]
+    fn save_is_atomic_and_roundtrips() {
+        let dir = temp_state_dir("save");
+        let path = dir.join("window-state.json");
+        let displays = [DisplayArea {
+            x: -100,
+            y: -100,
+            width: 4_000,
+            height: 4_000,
+        }];
+
+        let full = WindowState {
+            x: Some(10),
+            y: Some(20),
+            width: 1_000,
+            height: 700,
+            maximized: true,
+        };
+        save_state(&path, &full).expect("首次保存必须成功");
+        assert_eq!(
+            dir_entries(&dir),
+            vec!["window-state.json".to_string()],
+            "原子写后目录必须只有目标文件（无 tmp 残留）"
+        );
+        let text = fs::read_to_string(&path).expect("目标文件必须可读");
+        assert!(text.contains("\"x\":10"), "坐标 x 必须写入：{text}");
+        assert!(text.contains("\"y\":20"), "坐标 y 必须写入：{text}");
+        assert!(
+            text.contains("\"maximized\":true"),
+            "maximized 必须写入：{text}"
+        );
+        assert_eq!(load_state(&path, &displays), full, "写后读回必须逐字段相等");
+
+        // 覆盖写（rename 替换既有文件）+ 缺坐标省略字段
+        let bare = WindowState {
+            x: None,
+            y: None,
+            width: 1280,
+            height: 800,
+            maximized: false,
+        };
+        save_state(&path, &bare).expect("覆盖保存必须成功");
+        assert_eq!(
+            dir_entries(&dir),
+            vec!["window-state.json".to_string()],
+            "覆盖写同样不留 tmp 残留"
+        );
+        let text = fs::read_to_string(&path).expect("目标文件必须可读");
+        assert!(!text.contains("\"x\""), "缺 x 必须省略字段：{text}");
+        assert!(!text.contains("\"y\""), "缺 y 必须省略字段：{text}");
+        assert_eq!(
+            load_state(&path, &displays),
+            bare,
+            "覆盖写后读回必须逐字段相等"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 防抖合并（D4③，注入时钟/调度、零真实 sleep）：10 连发 → 只在末次事件 +400ms 落一次。
+    #[test]
+    fn debounce_merges_bursts_within_400ms() {
+        let mut h = harness();
+        let payload = WindowState {
+            x: Some(1),
+            y: Some(2),
+            width: 1280,
+            height: 800,
+            maximized: false,
+        };
+
+        for i in 0..10u64 {
+            h.tick.set(i * 10);
+            h.debounce.schedule(&payload);
+            assert!(
+                !h.debounce.due(),
+                "窗口内（事件 +400ms 前）不得落盘：t={}",
+                h.tick.get()
+            );
+        }
+        assert_eq!(
+            h.arms.borrow().len(),
+            10,
+            "每次事件必须重新登记唤醒（滑动续期）"
+        );
+        assert_eq!(
+            *h.arms.borrow().last().expect("必须登记过唤醒"),
+            490,
+            "末次事件 t=90 的到期时刻必须 = 90+400"
+        );
+        assert!(h.debounce.is_pending(), "合并期间必须保持 pending");
+
+        h.tick.set(489);
+        assert!(!h.debounce.due(), "t=489（到期前）不得落盘");
+        h.tick.set(490);
+        assert!(h.debounce.due(), "恰好末次事件 +400ms 必须落盘");
+        h.tick.set(2_000);
+        assert!(!h.debounce.due(), "落盘后不得再落（合并为一次）");
+
+        let recorded = h.writes.borrow().clone();
+        assert_eq!(recorded.len(), 1, "10 连发必须只落一次");
+        assert_eq!(recorded[0].0, 490, "落盘时刻必须 = 末次事件 +400ms");
+        assert_eq!(recorded[0].1, payload, "落盘载荷必须为末次事件载荷");
+        assert_eq!(h.cancels.get(), 0, "合并期间不得走取消路径");
+        assert!(!h.debounce.is_pending(), "落盘后 pending 必须清空");
+    }
+
+    /// 立即写绕过防抖（Focus 4）：pending 中立即写 → 终态落盘一次 + pending 唤醒取消
+    /// （此后任何时刻都不再有第二次写）。
+    #[test]
+    fn immediate_persist_bypasses_debounce() {
+        let mut h = harness();
+        let stale = WindowState {
+            x: Some(1),
+            y: Some(2),
+            width: 1280,
+            height: 800,
+            maximized: false,
+        };
+        let final_state = WindowState {
+            x: None,
+            y: None,
+            width: 1_920,
+            height: 1_040,
+            maximized: true,
+        };
+
+        h.tick.set(0);
+        h.debounce.schedule(&stale);
+        assert!(h.debounce.is_pending(), "调度后必须 pending");
+        assert_eq!(h.arms.borrow().len(), 1, "已登记到期唤醒");
+
+        h.tick.set(100);
+        let had_pending = h.debounce.persist_now(&final_state);
+        assert!(had_pending, "立即写必须取消 pending 唤醒");
+        assert!(!h.debounce.is_pending(), "立即写后不得残留 pending");
+        assert_eq!(h.cancels.get(), 1, "pending 唤醒必须被撤销一次");
+
+        h.tick.set(400);
+        assert!(!h.debounce.due(), "被取消的唤醒不得再触发");
+        h.tick.set(10_000);
+        assert!(!h.debounce.due(), "任何时刻都不得出现第二次写");
+        assert_eq!(h.arms.borrow().len(), 1, "立即写不得再登记新的唤醒");
+
+        let recorded = h.writes.borrow().clone();
+        assert_eq!(recorded.len(), 1, "必须恰好一次写（无双写）");
+        assert_eq!(recorded[0].0, 100, "落盘时刻必须是立即写时刻");
+        assert_eq!(
+            recorded[0].1, final_state,
+            "落盘载荷必须是终态而非 pending 旧载荷"
+        );
+    }
+
+    /// stop 取消 pending（不落盘）：登记后 stop → 唤醒撤销、到期永不落盘。
+    #[test]
+    fn debounce_timer_cancelled_on_stop() {
+        let mut h = harness();
+        let payload = WindowState {
+            x: Some(3),
+            y: Some(4),
+            width: 1280,
+            height: 800,
+            maximized: false,
+        };
+
+        h.tick.set(0);
+        h.debounce.schedule(&payload);
+        assert!(h.debounce.is_pending(), "调度后必须 pending");
+
+        h.tick.set(50);
+        assert!(h.debounce.stop(), "stop 必须报告取消了 pending");
+        assert_eq!(h.cancels.get(), 1, "pending 唤醒必须被撤销");
+        assert!(!h.debounce.is_pending(), "stop 后不得残留 pending");
+        assert!(!h.debounce.stop(), "重复 stop 不得重复计撤销");
+
+        h.tick.set(400);
+        assert!(!h.debounce.due(), "被取消的唤醒不得再触发");
+        h.tick.set(10_000);
+        assert!(!h.debounce.due(), "stop 后任何时刻都不得落盘");
+        assert!(h.writes.borrow().is_empty(), "stop 取消不得落盘（无写）");
+    }
+
+    /// 最小化守卫落盘（Focus 2）：minimized 期间到期写 → 载荷 = last-normal + 已知
+    /// maximize 态，绝无垃圾坐标（`-32000` 不得进文件）。
+    #[test]
+    fn persist_uses_last_normal_while_minimized() {
+        let dir = temp_state_dir("minimized");
+        let path = dir.join("window-state.json");
+        let tick = Rc::new(Cell::new(0u64));
+        let writer_path = path.clone();
+        let mut debounce = Debounce::new(
+            FakeClock(tick.clone()),
+            FakeScheduler {
+                arms: Rc::new(RefCell::new(Vec::new())),
+                cancels: Rc::new(Cell::new(0)),
+            },
+            Box::new(move |state: &WindowState| {
+                save_state(&writer_path, state).expect("到期写必须成功");
+            }),
+        );
+
+        let normal = WindowState {
+            x: Some(100),
+            y: Some(50),
+            width: 1280,
+            height: 800,
+            maximized: false,
+        };
+        let track_state = TrackState::default();
+
+        // t=0：普通态事件 → 记录 last-normal + 调度
+        tick.set(0);
+        let out = track(
+            &track_state,
+            &WindowSample {
+                bounds: normal.clone(),
+                maximized: false,
+                minimized: false,
+            },
+        );
+        let track_state = out.state;
+        debounce.schedule(&out.payload.expect("普通态事件必有载荷"));
+
+        // t=10：最大化事件 → last-maximized=true，载荷 = last-normal + maximized:true
+        tick.set(10);
+        let out = track(
+            &track_state,
+            &WindowSample {
+                bounds: WindowState {
+                    x: None,
+                    y: None,
+                    width: 1920,
+                    height: 1040,
+                    maximized: true,
+                },
+                maximized: true,
+                minimized: false,
+            },
+        );
+        assert_eq!(
+            out.state.last_normal,
+            Some(normal),
+            "最大化事件不得更新 last-normal"
+        );
+        let track_state = out.state;
+        debounce.schedule(&out.payload.expect("最大化事件必有载荷"));
+
+        // t=20：最小化事件（垃圾坐标 -32000 + maximize 复位）→ 守卫整体忽略
+        tick.set(20);
+        let out = track(
+            &track_state,
+            &WindowSample {
+                bounds: WindowState {
+                    x: Some(-32_000),
+                    y: Some(-32_000),
+                    width: 640,
+                    height: 480,
+                    maximized: false,
+                },
+                maximized: false,
+                minimized: true,
+            },
+        );
+        assert_eq!(
+            out.state, track_state,
+            "守卫期间状态不得更新（含 last_maximized 不复位）"
+        );
+        let guarded = out.payload.expect("有 last-normal 时守卫必有载荷");
+        assert_eq!(
+            (guarded.x, guarded.y),
+            (Some(100), Some(50)),
+            "守卫载荷必须来自 last-normal"
+        );
+        debounce.schedule(&guarded);
+
+        // 到期（末次事件 t=20 + 400ms）→ 落盘守卫载荷
+        tick.set(419);
+        assert!(!debounce.due(), "到期前不得落盘");
+        tick.set(420);
+        assert!(debounce.due(), "防抖必须在末次事件 +400ms 到期落盘");
+
+        let text = fs::read_to_string(&path).expect("落盘文件必须可读");
+        assert!(!text.contains("-32000"), "文件绝无垃圾坐标：{text}");
+        assert!(
+            text.contains("\"x\":100") && text.contains("\"y\":50"),
+            "文件必须写 last-normal 坐标：{text}"
+        );
+        assert!(
+            text.contains("\"maximized\":true"),
+            "文件必须带最后已知 maximize 态：{text}"
+        );
+
+        let displays = [DisplayArea {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }];
+        assert_eq!(
+            load_state(&path, &displays),
+            guarded,
+            "读回必须等于守卫载荷"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }
